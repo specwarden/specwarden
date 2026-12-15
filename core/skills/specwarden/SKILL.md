@@ -90,6 +90,12 @@ against a constructed tree, so it cannot be unit-tested, so the first sign it is
 somebody's red CI. And never accept a repository root from outside: it changes when the
 caller moves.
 
+**Never catch a failed listing.** `ctx.vcs.trackedFiles` (and `readTracked` through it)
+throws when git cannot list the tree, and the runner reports that on the check. Do not
+"fix" that red with `catch { return [] }`: a check that examined nothing would pass
+again, now in code no engine check can see. Fix the checkout: give the CI image git, run
+in a clone, or keep the pathspec inside the git repository.
+
 ## Ratchets, for debt that cannot be paid today
 
 `ratchet: <n>` arms the check at the current measurement — `ratchet: { id, direction, ceiling }`

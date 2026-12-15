@@ -49,6 +49,12 @@ export interface IVcs {
    */
   changedLineCount(base?: string): number | undefined;
 
-  /** Tracked files, optionally filtered by a pathspec (git ls-files). */
+  /**
+   * Tracked files, optionally filtered by a pathspec (git ls-files).
+   *
+   * THROWS when the listing could not be read — git failed, or was killed — because
+   * `[]` already means "nothing matches", and a check that reads a failure as that
+   * examines nothing. A check's throw becomes an error finding on that check.
+   */
   trackedFiles(pathspec?: string): readonly string[];
 }

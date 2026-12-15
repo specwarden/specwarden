@@ -1,7 +1,7 @@
 import { invariantsInDocument, planInvariantSync } from '../../../domain';
 import type { IExistingInvariant, IFileSource, ISpecSource, IVcs } from '../../../domain';
 import type { ISpecwardenConfig } from '../../config/config.model';
-import type { ICliIo } from '../_shared/cli-io/cli-io.model';
+import { type ICliIo, refusal } from '../_shared/cli-io/cli-io.model';
 
 /** A source's note as a whole sentence: its own closing mark kept, a full stop added only
  * where it has none — it read '…elsewhere.. (This is not…' and '…installed here?. (This'. */
@@ -50,7 +50,16 @@ export function syncInvariants(config: ISpecwardenConfig, files: IFileSource, io
     // TRACKED documents, when there is version control to ask — the same corpus every check
     // reads. A working-tree glob over `**/*.md` found an invariant inside `node_modules/`,
     // and a marker in an installed dependency is not one this repository deposited.
-    const docs = vcs ? vcs.trackedFiles(config.invariants.docs) : files.glob(config.invariants.docs);
+    //
+    // A listing git could not produce is refused, as a spec source that could not be read
+    // is: reconciled against none, every requirement was proposed for deposit.
+    let docs: readonly string[];
+    try {
+      docs = vcs ? vcs.trackedFiles(config.invariants.docs) : files.glob(config.invariants.docs);
+    } catch (err) {
+      io.err(refusal(`could not list the documents invariants are read from: ${(err as Error).message}`));
+      return 2;
+    }
     for (const doc of docs) {
       existing.push(...invariantsInDocument(doc, files.read(doc), config.invariants.idPattern));
     }

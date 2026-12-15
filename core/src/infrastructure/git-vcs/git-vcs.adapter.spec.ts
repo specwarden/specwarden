@@ -174,16 +174,37 @@ describe('GitVcs', () => {
     expect(calls).toContain('git ls-files -- :(glob)docs/*.md');
   });
 
-  it('trackedFiles answers [] when git fails, and every call runs in the configured cwd', () => {
+  /**
+   * A listing that failed is not an empty listing. `[]` here meant every check walking the
+   * tree examined nothing — a floor caught some, and a check without one PASSED — when a
+   * 1 MiB buffer limit killed `git ls-files` in a large repository. A check has no other
+   * way to tell "git failed" from "nothing matches", so the failure is thrown, and the
+   * runner turns it into an error finding on the check that asked.
+   */
+  it.each([
+    [
+      'exits non-zero',
+      { status: 128, stdout: '', stderr: 'fatal: not a git repository' },
+      /exit 128.*not a git repository/,
+    ],
+    ['is killed (a buffer limit, a timeout)', { status: null, stdout: 'a.md\nb.md\n', stderr: '' }, /killed/],
+    ['never starts', { status: null, stdout: '', stderr: '', spawnError: 'spawn git ENOENT' }, /ENOENT/],
+  ])('trackedFiles throws when git %s — never an empty list, never a parse of partial output', (_, result, message) => {
+    const vcs = new GitVcs({ run: () => result }, '/repo');
+    expect(() => vcs.trackedFiles()).toThrow(message);
+    expect(() => vcs.trackedFiles('docs/*.md')).toThrow(/git ls-files/);
+  });
+
+  it('every call runs in the configured cwd', () => {
     const cwds: (string | undefined)[] = [];
     const runner: IProcessRunner = {
       run: (_c, _a, options) => {
         cwds.push(options?.cwd);
-        return fail();
+        return ok('');
       },
     };
     const vcs = new GitVcs(runner, '/the/repo');
-    expect(vcs.trackedFiles()).toEqual([]);
+    vcs.trackedFiles();
     vcs.refExists('x');
     vcs.currentBranch();
     expect(cwds).toEqual(['/the/repo', '/the/repo', '/the/repo']);

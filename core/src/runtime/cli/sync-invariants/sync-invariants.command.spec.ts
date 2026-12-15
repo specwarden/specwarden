@@ -164,4 +164,32 @@ describe('sync-invariants reads the documents version control tracks', () => {
     expect(text()).not.toContain('stolen-from-a-dependency');
     expect(text()).toContain('✓ in sync');
   });
+
+  /**
+   * A listing git could not produce is not a corpus with no invariants in it. Read as one,
+   * every requirement was proposed for deposit and the command exited 0. Once the listing
+   * started to throw, it crashed with a stack and exit 1 — the code for "the answer is no".
+   */
+  it('refuses with exit 2 when git cannot list the documents — never a reconciliation against none', () => {
+    const { io, text } = capture();
+    const vcs = testContext({
+      tracked: () => {
+        throw new Error('`git ls-files -- :(glob)**/*.md` failed (exit 128): fatal: not a git repository');
+      },
+    }).vcs;
+
+    const code = syncInvariants(
+      {
+        specSource: sourceOf({ found: true, items: REQUIREMENTS }),
+        invariants: { docs: '**/*.md', idPattern: /<!--\s*invariant:\s*([a-z0-9#-]+)\s*-->/g },
+      },
+      new InMemoryFileSource({}),
+      io,
+      vcs,
+    );
+
+    expect(code).toBe(2);
+    expect(text()).toMatch(/could not list.*not a git repository/);
+    expect(text()).not.toContain('propose depositing');
+  });
 });

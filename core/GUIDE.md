@@ -89,6 +89,11 @@ its capability. That is what makes a check testable against a described reposito
 than the machine it happens to be on — and what makes installing somebody else's check
 something other than running arbitrary code in your pre-push.
 
+`ctx.vcs.trackedFiles` **throws** when git cannot list the tree: not a checkout, git not
+installed, a pathspec that leaves the git repository. Let it throw, and the run reports the error
+on this check. A `catch` that returns `[]` brings back the bug the throw replaced: a check
+that examined nothing reports green.
+
 Scaffold one with its test:
 
 ```bash
@@ -297,6 +302,9 @@ export default defineConfig({
 You receive the defaults and return only what changes. What the built-ins assume is
 ordinary and often wrong somewhere — that history is git, that a ratchet is a JSON file
 on this disk, that "now" is the system clock.
+
+A replacement keeps the port's promises. An `IVcs` that cannot list the tree throws rather
+than answering `[]`, because to every check `[]` means "nothing matches".
 
 ## 10. Testing a check
 

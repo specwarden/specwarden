@@ -24,6 +24,11 @@ export class ChildProcessRunner implements IProcessRunner {
       input: options.input,
       timeout: options.timeoutSec ? options.timeoutSec * 1000 : undefined,
       encoding: 'utf8',
+      // Unbounded, as the async twin is. Node's default is 1 MiB, past which it KILLS the
+      // child — status null, no spawn error — and `git ls-files` in a repository of
+      // ~13 000 paths writes more than that: the listing came back empty, and every
+      // check that walked the tree examined nothing.
+      maxBuffer: Infinity,
     });
     return {
       status: result.status,

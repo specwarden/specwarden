@@ -6,7 +6,9 @@ import { asGitGlob } from './git-pathspec/git-pathspec.util';
  * `child_process` directly, so it is unit-testable with a fake runner and honours
  * the same capability discipline as everything else. Only reads — never a
  * mutation — and it degrades honestly: a git command that fails yields
- * `undefined`/`false`/`[]`, never a guessed answer.
+ * `undefined`/`false`/`[]`, never a guessed answer. The one exception is
+ * `trackedFiles`, which THROWS: there `[]` is a real answer, and no shape is left to
+ * say "cannot tell".
  *
  * `changedFiles` and `changedLineCount` read the SAME range, computed once in
  * `range()`: with a base, the `base...HEAD` diff; without one, the commits not yet on
@@ -107,7 +109,19 @@ export class GitVcs implements IVcs {
   trackedFiles(pathspec?: string): readonly string[] {
     const args = pathspec ? ['ls-files', '--', asGitGlob(pathspec)] : ['ls-files'];
     const r = this.proc.run('git', args, { cwd: this.cwd });
-    return r.status === 0 ? this.lines(r.stdout) : [];
+    if (r.status === 0) return this.lines(r.stdout);
+    // Thrown, not `[]`: an empty listing is a legitimate answer ("nothing matches"), so a
+    // failed one must not look like it. When a buffer limit killed git, `[]` let every
+    // check walking the tree examine nothing — and one without a floor pass.
+    const how = r.spawnError
+      ? `could not start (${r.spawnError})`
+      : r.status === null
+        ? 'was killed before it finished'
+        : `failed (exit ${r.status})`;
+    const why = r.stderr.trim();
+    throw new Error(
+      `\`git ${args.join(' ')}\` ${how}${why ? `: ${why}` : ''} — the tracked files could not be listed.`,
+    );
   }
 
   private lines(out: string): string[] {

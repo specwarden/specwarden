@@ -61,6 +61,21 @@ describe.each(TWINS)('ChildProcessRunner.$name', ({ exec }) => {
     expect(result.stdout).toBe('✓ ünïcode ❌');
   });
 
+  /**
+   * `spawnSync` buffers at most 1 MiB by default, then kills the child: status null, no
+   * spawn error. `git ls-files` in a repository of ~13 000 paths writes more than that,
+   * and the listing came back empty — every check that walked the tree examined nothing,
+   * and one without a floor passed. The async twin streams and never had a limit; the two
+   * must answer alike.
+   */
+  it('returns output far past 1 MiB whole, rather than killing the child at a buffer limit', async () => {
+    const size = 8 * 1024 * 1024;
+    const result = await exec(NODE, script(`process.stdout.write("x".repeat(${size}))`));
+
+    expect(result.status).toBe(0);
+    expect(result.stdout.length).toBe(size);
+  });
+
   it('writes `input` to the child stdin and closes it', async () => {
     const echo = 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write("["+s+"]"))';
     const result = await exec(NODE, script(echo), { input: 'fed through stdin' });
