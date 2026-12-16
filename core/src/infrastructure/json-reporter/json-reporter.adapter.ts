@@ -1,4 +1,4 @@
-import type { ICheckMeta, ICheckResult, IReporter, IRunSummary } from '../../domain';
+import { importanceOf, type ICheckMeta, type ICheckResult, type IReporter, type IRunSummary } from '../../domain';
 import { OUTPUT_VERSION } from '../../contracts/version/version.constant';
 import { type TWriteSink, stdoutSink } from '../reporter-sink/reporter-sink.model';
 
@@ -27,7 +27,9 @@ export class JsonReporter implements IReporter {
       id: r.meta.id,
       tier: r.meta.tier,
       advisory: Boolean(r.meta.advisory),
+      importance: importanceOf(r.meta),
       requires: r.meta.requires ?? [],
+      ...(r.inputsHash === undefined ? {} : { inputsHash: r.inputsHash }),
       skipped: r.skipped ?? null,
       ok: r.verdict.ok,
       durationMs: r.durationMs,

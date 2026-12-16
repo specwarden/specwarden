@@ -563,6 +563,7 @@ describe('8. the edges of the CLI', () => {
       'durationMs',
       'findings',
       'id',
+      'importance',
       'ok',
       'requires',
       'skipped',

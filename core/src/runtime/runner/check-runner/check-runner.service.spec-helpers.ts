@@ -80,6 +80,8 @@ export function check(over: Partial<ICheck> & { verdict?: IVerdict } = {}): IChe
     advisory: over.advisory,
     exclusive: over.exclusive,
     requires: over.requires,
+    importance: over.importance,
+    inputs: over.inputs,
     rule: over.rule,
     when: over.when ?? (() => true),
     run: over.run ?? (() => verdict),

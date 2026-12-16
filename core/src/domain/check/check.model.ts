@@ -1,6 +1,6 @@
 import type { TIncapable } from '../environment/environment.model';
 import type { IVerdict } from '../finding/finding.model';
-import type { TCapability, TTier } from '../vocabulary/vocabulary.constant';
+import type { TCapability, TImportance, TTier } from '../vocabulary/vocabulary.constant';
 import type { IClock } from '../ports/clock/clock.port';
 import type { IFileSource } from '../ports/file-source/file-source.port';
 import type { IFileWriter } from '../ports/file-writer/file-writer.port';
@@ -69,6 +69,22 @@ export interface ICheckMeta {
   /** Advisory checks report but never fail the run — reserved for the SHAPE of a
    * document, never the correctness of code or a schema. */
   readonly advisory?: boolean;
+  /**
+   * How much the check matters — see `IMPORTANCES`. `advisory` above is DERIVED from it by
+   * every factory, so blocking keeps one decider; a check declaring both in disagreement is
+   * refused at registration. Absent: `standard` (or `advisory`, for a check that declared
+   * only the older boolean). Read it through `importanceOf`.
+   */
+  readonly importance?: TImportance;
+  /**
+   * The files whose content IS the check's subject, as globs over the tracked tree — for a
+   * check whose verdict depends on the whole of a set rather than on a diff (a coverage
+   * floor over a suite's report). The run reports a hash of their content (`inputsHash`), so
+   * a consumer may reuse a verdict on ANY tree where the hash matches. A glob matching no
+   * tracked file is refused when the hash is taken: a hash over nothing would match every
+   * tree.
+   */
+  readonly inputs?: readonly string[];
   /**
    * This check must run ALONE — nothing else in flight.
    *
@@ -213,6 +229,11 @@ export interface IFixable {
   fix(ctx: ICheckContext): IFixOutcome | Promise<IFixOutcome>;
 }
 
+/** A check's importance, with the older `advisory` boolean read as what it meant. */
+export function importanceOf(meta: Pick<ICheckMeta, 'importance' | 'advisory'>): TImportance {
+  return meta.importance ?? (meta.advisory ? 'advisory' : 'standard');
+}
+
 /** Whether a check offers autofix. */
 export function isFixable(check: ICheck): check is ICheck & IFixable {
   return typeof (check as Partial<IFixable>).fix === 'function';
@@ -229,4 +250,6 @@ export interface ICheckResult {
    * (`incapable:<term>`) — or when it ran and could not look (`cannot-tell`: its verdict
    * says why, in `verdict.skipped`). */
   readonly skipped?: 'not-relevant' | 'by-request' | 'cannot-tell' | TIncapable;
+  /** The content hash of the check's declared `inputs`, when it declares any. */
+  readonly inputsHash?: string;
 }

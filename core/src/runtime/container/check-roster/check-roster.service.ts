@@ -1,4 +1,4 @@
-import { CHECK_CONTRACT_VERSION, type ICheck, type TTier } from '../../../domain';
+import { CHECK_CONTRACT_VERSION, IMPORTANCES, type ICheck, type TTier } from '../../../domain';
 import { UNNAMED_CHECK_ID } from '../../../primitives/_shared';
 
 /**
@@ -95,6 +95,25 @@ export class UnknownRequirementError extends Error {
   }
 }
 
+/**
+ * An importance outside the vocabulary, or one that disagrees with the check's `advisory`.
+ *
+ * The second is the reason this exists: `advisory` decides whether a red blocks, and
+ * `importance` is what it is derived from. A check declaring `importance: 'critical'` beside
+ * `advisory: true` has two deciders saying opposite things, and whichever one a reader trusts,
+ * the run does the other half the time.
+ */
+export class ImportanceError extends Error {
+  override readonly name = 'ImportanceError';
+  constructor(
+    readonly checkId: string,
+    detail: string,
+    origin?: string,
+  ) {
+    super(`check '${checkId}'${origin ? ` (${origin})` : ''} ${detail}`);
+  }
+}
+
 export interface ICheckRosterOptions {
   /** The tiers a check may name — the config's `tiers`. Absent: any tier is accepted. */
   readonly tiers?: readonly string[];
@@ -127,6 +146,24 @@ export class CheckRoster {
     const tiers = this.options.tiers;
     if (tiers !== undefined && !tiers.includes(check.tier)) {
       throw new UnknownTierError(check.id, check.tier, tiers, this.options.originOf?.(check));
+    }
+    if (check.importance !== undefined) {
+      const origin = this.options.originOf?.(check);
+      if (!(IMPORTANCES as readonly string[]).includes(check.importance)) {
+        throw new ImportanceError(
+          check.id,
+          `declares importance "${String(check.importance)}" — expected one of: ${IMPORTANCES.join(', ')}.`,
+          origin,
+        );
+      }
+      if (check.advisory !== undefined && check.advisory !== (check.importance === 'advisory')) {
+        throw new ImportanceError(
+          check.id,
+          `declares importance "${check.importance}" and advisory: ${check.advisory}, which disagree. ` +
+            'Declare importance alone — advisory is derived from it.',
+          origin,
+        );
+      }
     }
     const requires = check.requires ?? [];
     if (requires.length > 0) {

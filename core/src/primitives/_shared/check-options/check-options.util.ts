@@ -56,6 +56,8 @@ const IDENTITY: TOptionSpec = {
   tier: { kind: 'string' },
   zone: { kind: 'string' },
   advisory: { kind: 'boolean' },
+  importance: { kind: 'string' },
+  inputs: { kind: 'array', nonEmpty: true },
   when: { kind: ['function', 'object'] },
   hint: { kind: 'string' },
   timeoutSec: { kind: 'number' },

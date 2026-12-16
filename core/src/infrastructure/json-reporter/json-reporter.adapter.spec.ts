@@ -76,6 +76,7 @@ describe('JsonReporter', () => {
       id: 'pass',
       tier: 'heavy',
       advisory: false,
+      importance: 'standard',
       requires: [],
       skipped: null,
       ok: true,

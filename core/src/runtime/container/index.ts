@@ -5,6 +5,7 @@ export {
   CheckRoster,
   CheckContractVersionError,
   DuplicateCheckError,
+  ImportanceError,
   UnknownRequirementError,
   UnknownTierError,
   UnnamedCheckError,

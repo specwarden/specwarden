@@ -10,6 +10,7 @@ import {
   type ICheckContext,
   type IVerdict,
   type TCapability,
+  type TImportance,
   type TTier,
   type TZone,
 } from '../../../domain';
@@ -57,6 +58,10 @@ export interface ICommandCheckOptions {
    * means always relevant. */
   readonly when?: TWhen;
   readonly advisory?: boolean;
+  /** How much the check matters; `advisory` is derived from it. See ICheck. */
+  readonly importance?: TImportance;
+  /** Globs of the files that are the command's whole subject. See ICheck. */
+  readonly inputs?: readonly string[];
   /** Run this command alone under `--jobs` — see `exclusive` on ICheck. */
   readonly exclusive?: boolean;
   readonly hint?: string;
@@ -167,6 +172,8 @@ export class CommandCheck implements ICheck {
   readonly capabilities: readonly TCapability[];
   readonly contractVersion = CHECK_CONTRACT_VERSION;
   readonly advisory: boolean;
+  readonly importance?: TImportance;
+  readonly inputs?: readonly string[];
   readonly exclusive?: boolean;
   readonly hint?: string;
   readonly rule?: ICheckRule;
@@ -205,7 +212,9 @@ export class CommandCheck implements ICheck {
     this.title = spec.title ?? rule?.statement ?? this.id;
     this.tier = spec.tier ?? 'fast';
     this.zone = spec.zone ?? 'consumer';
-    this.advisory = Boolean(spec.advisory);
+    this.advisory = spec.advisory ?? spec.importance === 'advisory';
+    this.importance = spec.importance;
+    this.inputs = spec.inputs;
     this.exclusive = spec.exclusive;
     this.requires = spec.requires;
     this.hint = spec.hint;

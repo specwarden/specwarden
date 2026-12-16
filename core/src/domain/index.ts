@@ -11,8 +11,8 @@ export { ZONES } from './zone/zone.model';
 export type { TZone } from './zone/zone.model';
 
 // Vocabularies and the contract version.
-export { TIERS, CAPABILITIES, SEVERITIES, CHECK_CONTRACT_VERSION } from './vocabulary/vocabulary.constant';
-export type { TTier, TCapability, TSeverity } from './vocabulary/vocabulary.constant';
+export { TIERS, IMPORTANCES, CAPABILITIES, SEVERITIES, CHECK_CONTRACT_VERSION } from './vocabulary/vocabulary.constant';
+export type { TTier, TImportance, TCapability, TSeverity } from './vocabulary/vocabulary.constant';
 
 // When a check matters. It lives in the domain because it is part of a check's own
 // declaration — a factory that could not carry it silently made every check it built
@@ -28,7 +28,7 @@ export type { IEnvironment, TIncapable } from './environment/environment.model';
 export type { IFinding, IVerdict } from './finding/finding.model';
 
 // Checks.
-export { isFixable } from './check/check.model';
+export { importanceOf, isFixable } from './check/check.model';
 export type {
   ICheck,
   ICheckContext,

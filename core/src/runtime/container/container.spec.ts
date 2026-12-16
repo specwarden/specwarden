@@ -8,6 +8,7 @@ import {
   CheckRoster,
   DuplicateCheckError,
   type IEngineAdapters,
+  ImportanceError,
   UnknownRequirementError,
   UnknownTierError,
   UnnamedCheckError,
@@ -127,6 +128,23 @@ describe('CheckRoster — validated at registration', () => {
     reg.register(check({ id: 'c', tier: 'fast' }));
     expect(reg.all().map((c) => c.id)).toEqual(['a', 'b', 'c']);
     expect(reg.forTier('fast').map((c) => c.id)).toEqual(['a', 'c']);
+  });
+});
+
+describe('CheckRoster — importance, which advisory is derived from', () => {
+  it('refuses an importance outside the vocabulary', () => {
+    expect(() => new CheckRoster().register(check({ id: 'x', importance: 'vital' as never }))).toThrow(
+      /declares importance "vital" — expected one of: critical, standard, advisory/,
+    );
+  });
+
+  it('refuses an importance that disagrees with advisory, and accepts one that agrees', () => {
+    const reg = new CheckRoster();
+    expect(() => reg.register(check({ id: 'a', importance: 'critical', advisory: true }))).toThrow(ImportanceError);
+    expect(() => reg.register(check({ id: 'b', importance: 'advisory', advisory: false }))).toThrow(/disagree/);
+    reg.register(check({ id: 'c', importance: 'advisory', advisory: true }));
+    reg.register(check({ id: 'd', importance: 'critical' }));
+    expect(reg.all().map((c) => c.id)).toEqual(['c', 'd']);
   });
 });
 

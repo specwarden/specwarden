@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ICheckResult, IEnvironment, IReporter } from '../../../domain';
+import { InMemoryFileSource } from '../../../infrastructure';
 
 import { CheckRunner } from './check-runner.service';
 import { adapters, check, recordingReporter, rosterOf } from './check-runner.service.spec-helpers';
@@ -139,5 +140,42 @@ describe('CheckRunner run environment', () => {
     const outcome = await new CheckRunner(roster, adapters([]), reporter).run({ tier: 'fast', runEnv }, { ci: true });
     expect(seen).toEqual(runEnv);
     expect(outcome.env).toEqual(runEnv);
+  });
+});
+
+describe('CheckRunner inputs', () => {
+  const withTree = (files: Record<string, string>) => {
+    const base = adapters([]);
+    return {
+      ...base,
+      files: new InMemoryFileSource(files),
+      vcs: {
+        ...base.vcs,
+        trackedFiles: (glob?: string) =>
+          Object.keys(files).filter((p) => p.startsWith((glob ?? '').replace(/\*.*$/, ''))),
+      },
+    };
+  };
+
+  it('puts the hash of an executed check’s inputs on its result, and none on a check without inputs', async () => {
+    const roster = rosterOf([check({ id: 'cov', inputs: ['coverage/**'] }), check({ id: 'plain' })]);
+    const outcome = await new CheckRunner(roster, withTree({ 'coverage/a.json': '{}' }), collecting().reporter).run(
+      { tier: 'fast' },
+      { ci: true },
+    );
+    expect(outcome.results[0].inputsHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(outcome.results[1].inputsHash).toBeUndefined();
+  });
+
+  it('fails a check whose inputs glob matches nothing — its verdict would be reused for every tree', async () => {
+    const roster = rosterOf([check({ id: 'cov', inputs: ['coverage/**'] })]);
+    const outcome = await new CheckRunner(roster, withTree({ 'src/a.ts': '' }), collecting().reporter).run(
+      { tier: 'fast' },
+      { ci: true },
+    );
+    expect(outcome.exitCode).toBe(1);
+    expect(outcome.results[0].verdict.findings.at(-1)?.message).toMatch(
+      /cov: inputs glob "coverage\/\*\*" matches no tracked file/,
+    );
   });
 });

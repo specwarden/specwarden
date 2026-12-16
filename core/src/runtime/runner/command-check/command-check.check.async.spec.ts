@@ -91,6 +91,16 @@ describe('CommandCheck — a command stopped by a signal', () => {
 });
 
 describe('commandCheck — the factory form', () => {
+  it('derives advisory from importance, and carries importance and inputs', () => {
+    expect(commandCheck({ ...spec, importance: 'advisory' })).toMatchObject({ advisory: true, importance: 'advisory' });
+    expect(commandCheck({ ...spec, importance: 'critical', inputs: ['coverage/**'] })).toMatchObject({
+      advisory: false,
+      importance: 'critical',
+      inputs: ['coverage/**'],
+    });
+    expect(() => commandCheck({ ...spec, inputs: [] })).toThrow(/`inputs` is empty/);
+  });
+
   it('refuses `needs`, naming `requires` — a declaration nothing executed is not carried', () => {
     expect(() => commandCheck({ ...spec, needs: ['postgres'] } as never)).toThrow(/`needs` is not an option.*requires/);
   });

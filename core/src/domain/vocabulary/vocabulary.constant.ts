@@ -24,6 +24,18 @@ export type TTier = 'fast' | 'heavy' | 'nightly' | (string & {});
 export const TIERS = ['fast', 'heavy', 'nightly'] as const;
 
 /**
+ * How much a check matters — the one declared field "does a red here block" is derived from.
+ *
+ * `critical`: a red lets a defect reach users or data (tests, builds, schema, secrets).
+ * `standard`: the default. `advisory`: reports and never fails the run — the shape of a
+ * document, never the correctness of code. A consumer that weighs checks (how often to
+ * re-run one nobody changed, whether to sample it) reads this one field rather than keeping
+ * its own list beside the roster.
+ */
+export const IMPORTANCES = ['critical', 'standard', 'advisory'] as const;
+export type TImportance = (typeof IMPORTANCES)[number];
+
+/**
  * What a check is allowed to touch. A check DECLARES the capabilities it needs and
  * the engine denies everything undeclared — a check with only `read` is handed a
  * process runner whose methods throw. The side benefit lands immediately on

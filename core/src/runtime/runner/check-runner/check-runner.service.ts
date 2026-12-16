@@ -15,6 +15,7 @@ import { type IEngineAdapters, buildContext } from '../../container';
 import { CheckRoster } from '../../container/check-roster/check-roster.service';
 import { didYouMean } from '../../_shared/did-you-mean/did-you-mean.util';
 import { attributionOf } from '../../../primitives/_shared';
+import { inputsHashOf } from '../inputs-hash/inputs-hash.util';
 
 /** What the caller asked for on the command line. */
 export interface ICheckRunnerOptions {
@@ -334,7 +335,7 @@ export class CheckRunner {
       }
       if (options.tighten) this.tighten(check, verdict);
       const durationMs = this.adapters.clock.monotonicMs() - started;
-      const result = resultOf(check, verdict, durationMs);
+      const result = this.withInputs(resultOf(check, verdict, durationMs));
       results.push(result);
       this.reporter.checkFinished(result);
     }
@@ -692,6 +693,38 @@ export class CheckRunner {
   }
 
   /**
+   * The result, carrying the hash of the check's declared `inputs` when it has any.
+   *
+   * Taken AFTER the check ran, from the same tree, and only for an executed check: a skipped
+   * check reached no verdict for a hash to stand beside. An inputs declaration that cannot
+   * be hashed — a glob matching nothing — FAILS the check: its verdict would otherwise be
+   * offered for reuse under a hash that matches every tree.
+   */
+  private withInputs(result: ICheckResult): ICheckResult {
+    const inputs = result.meta.inputs;
+    if (inputs === undefined || inputs.length === 0) return result;
+    try {
+      return { ...result, inputsHash: inputsHashOf(inputs, this.adapters.vcs, this.adapters.files) };
+    } catch (err) {
+      return {
+        ...result,
+        skipped: undefined,
+        verdict: {
+          ok: false,
+          findings: [
+            ...result.verdict.findings,
+            {
+              severity: 'error',
+              message: `${result.meta.id}: ${err instanceof Error ? err.message : String(err)}`,
+              ruleId: attributionOf(result.meta),
+            },
+          ],
+        },
+      };
+    }
+  }
+
+  /**
    * The environment's answer per term, asked at most once per run.
    *
    * Memoised as a PROMISE, so two lanes reaching the same term in the same tick share one
@@ -771,6 +804,6 @@ export class CheckRunner {
     const context = buildContext(check, this.adapters, changed ?? [], options.shard, stored, () => this.roster.all());
     const startedAt = this.adapters.clock.monotonicMs();
     const verdict = await this.execute(check, context);
-    return resultOf(check, verdict, this.adapters.clock.monotonicMs() - startedAt);
+    return this.withInputs(resultOf(check, verdict, this.adapters.clock.monotonicMs() - startedAt));
   }
 }
