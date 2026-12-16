@@ -68,9 +68,39 @@ export class UnknownTierError extends Error {
   }
 }
 
+/**
+ * A `requires` term the environment's vocabulary does not hold — or a `requires` with no
+ * environment to answer it.
+ *
+ * Both are refused for the reason an unknown tier is: a requirement nothing can satisfy, or
+ * one nothing ever checks, is the `needs` field again — carried, printed, and decided by
+ * nobody, so the check either never runs or runs without what it needs and passes anyway.
+ */
+export class UnknownRequirementError extends Error {
+  override readonly name = 'UnknownRequirementError';
+  constructor(
+    readonly checkId: string,
+    readonly terms: readonly string[],
+    readonly vocabulary: readonly string[] | undefined,
+    origin?: string,
+  ) {
+    const where = `check '${checkId}'${origin ? ` (${origin})` : ''}`;
+    super(
+      vocabulary === undefined
+        ? `${where} declares requires: [${terms.join(', ')}], but the config declares no \`environment\` to answer it. ` +
+            'Declare one — its vocabulary and how it answers `has(term)` — or the requirement is a promise nothing checks.'
+        : `${where} requires ${terms.map((t) => `"${t}"`).join(', ')}, which the environment's vocabulary does not hold — ` +
+            `expected terms from: ${vocabulary.join(', ')}.`,
+    );
+  }
+}
+
 export interface ICheckRosterOptions {
   /** The tiers a check may name — the config's `tiers`. Absent: any tier is accepted. */
   readonly tiers?: readonly string[];
+  /** The environment's vocabulary — the closed list a check's `requires` may name. Absent:
+   * no environment is configured, and a check declaring `requires` is refused. */
+  readonly vocabulary?: readonly string[];
   /** Where a check came from, so a refusal can name the file. */
   readonly originOf?: (check: ICheck) => string | undefined;
 }
@@ -78,7 +108,7 @@ export interface ICheckRosterOptions {
 /**
  * The set of checks the engine knows about. Registration is where the contract
  * version is enforced, duplicate ids are refused, an unnamed check is refused and a
- * tier is held to the repository's vocabulary; nothing else validates a check.
+ * tier and a requirement are held to the repository's vocabularies; nothing else validates a check.
  * Insertion order is preserved so the runner's output order is the order checks were
  * registered — a reproducible tier manifest depends on it.
  */
@@ -97,6 +127,14 @@ export class CheckRoster {
     const tiers = this.options.tiers;
     if (tiers !== undefined && !tiers.includes(check.tier)) {
       throw new UnknownTierError(check.id, check.tier, tiers, this.options.originOf?.(check));
+    }
+    const requires = check.requires ?? [];
+    if (requires.length > 0) {
+      const vocabulary = this.options.vocabulary;
+      const unknown = vocabulary === undefined ? requires : requires.filter((term) => !vocabulary.includes(term));
+      if (unknown.length > 0) {
+        throw new UnknownRequirementError(check.id, unknown, vocabulary, this.options.originOf?.(check));
+      }
     }
     if (this.checks.has(check.id)) {
       throw new DuplicateCheckError(check.id);

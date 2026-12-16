@@ -10,6 +10,7 @@ import {
   CheckContractVersionError,
   CheckRoster,
   DuplicateCheckError,
+  UnknownRequirementError,
   UnknownTierError,
   UnnamedCheckError,
 } from '../../container';
@@ -56,6 +57,7 @@ const LOAD_ERRORS = [
   CheckDiscoveryError,
   CheckContractVersionError,
   DuplicateCheckError,
+  UnknownRequirementError,
   UnknownTierError,
   UnnamedCheckError,
 ];
@@ -315,7 +317,11 @@ export async function main(
     const tree = await loadConsumerTree(new NodeFileSource(found.root), CONFIG_DIR, config);
     // A tier is held to the vocabulary HERE, where the vocabulary is known: a factory
     // cannot know a repository's custom tiers.
-    roster = new CheckRoster({ tiers, originOf: (c) => tree.origins.get(c) });
+    roster = new CheckRoster({
+      tiers,
+      vocabulary: config.environment?.vocabulary,
+      originOf: (c) => tree.origins.get(c),
+    });
     roster.registerAll(tree.checks);
     rules = tree.rulesDeclared ? tree.rules : undefined;
     // What the loader decided answers a question ABOUT the roster — `doctor`, `check

@@ -40,6 +40,15 @@ function capture(options?: ITtyReporterOptions): { reporter: TtyReporter; out: (
 }
 
 describe('TtyReporter — one check', () => {
+  // A check this machine could not run was not checked; the one person who can run it
+  // elsewhere is the one reading this line, so it is printed without --show-skipped.
+  it('prints a check skipped for a missing requirement, naming the terms, whatever --show-skipped says', () => {
+    const { reporter, out } = capture();
+    reporter.checkFinished(result('db', { skipped: 'incapable:postgres,redis' }));
+
+    expect(out()).toBe('⊘  db — skipped, this machine lacks postgres,redis\n');
+  });
+
   it('opens a check with its id and title', () => {
     const { reporter, out } = capture();
     reporter.checkStarted(meta('lint'));

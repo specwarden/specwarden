@@ -60,6 +60,14 @@ const IDENTITY: TOptionSpec = {
   hint: { kind: 'string' },
   timeoutSec: { kind: 'number' },
   exclusive: { kind: 'boolean' },
+  requires: { kind: 'array' },
+  // Carried for months and read by nothing: a check needing a database that was absent
+  // skipped itself and passed. Refused rather than mapped, so every check that declared it
+  // is looked at once — its terms must now come from the consumer's vocabulary.
+  needs: {
+    refused:
+      'it was carried and never executed. Declare `requires` instead — terms of the vocabulary the config’s `environment` declares, checked before the check runs',
+  },
   ratchet: { kind: ['number', 'object'] },
   rule: { kind: ['string', 'object'] },
 };

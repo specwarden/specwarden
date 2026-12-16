@@ -1,4 +1,13 @@
-import type { ICheck, IPlugin, IReporter, IRule, ISpecSource, TCapability, TOwnershipMap } from '../../domain';
+import type {
+  ICheck,
+  IEnvironment,
+  IPlugin,
+  IReporter,
+  IRule,
+  ISpecSource,
+  TCapability,
+  TOwnershipMap,
+} from '../../domain';
 import type { IEngineAdapters } from '../container';
 import type { ISelfCheckOptions } from '../consumer-tree/self-checks/self-checks.factory';
 
@@ -106,6 +115,13 @@ export interface ISpecwardenConfig {
    * corruption nobody would trace back to a flag.
    */
   readonly jobs?: number;
+
+  /**
+   * Where a run happens and what it offers a check: the vocabulary a check's `requires` is
+   * held to, whether this is the reference environment, and how a term is answered. Absent,
+   * no check may declare `requires`. See `IEnvironment`.
+   */
+  readonly environment?: IEnvironment;
 
   /**
    * Replace any port with your own implementation.

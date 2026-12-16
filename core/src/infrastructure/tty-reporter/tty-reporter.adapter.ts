@@ -72,6 +72,12 @@ export class TtyReporter implements IReporter {
       this.write(`⏭  ${result.meta.id} — could not look here: ${result.verdict.skipped}\n`);
       return;
     }
+    // Shown whatever the flags say, too: a check this machine could not run was NOT checked,
+    // and the developer pushing is the one person who can run it somewhere that can.
+    if (result.skipped?.startsWith('incapable:')) {
+      this.write(`⊘  ${result.meta.id} — skipped, this machine lacks ${result.skipped.slice('incapable:'.length)}\n`);
+      return;
+    }
     if (result.skipped) {
       if (this.options.showSkipped) this.write(`⏭  ${result.meta.id} — skipped (${result.skipped})\n`);
       return;

@@ -78,14 +78,16 @@ export function check(over: Partial<ICheck> & { verdict?: IVerdict } = {}): IChe
     capabilities: over.capabilities ?? [],
     contractVersion: CHECK_CONTRACT_VERSION,
     advisory: over.advisory,
+    exclusive: over.exclusive,
+    requires: over.requires,
     rule: over.rule,
     when: over.when ?? (() => true),
     run: over.run ?? (() => verdict),
   };
 }
 
-export function rosterOf(checks: readonly ICheck[]): CheckRoster {
-  const reg = new CheckRoster();
+export function rosterOf(checks: readonly ICheck[], vocabulary?: readonly string[]): CheckRoster {
+  const reg = new CheckRoster({ vocabulary });
   reg.registerAll(checks);
   return reg;
 }

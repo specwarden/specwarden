@@ -74,12 +74,9 @@ export interface ICommandCheckOptions {
    * a declaration nothing reads is a promise nobody keeps.
    */
   readonly timeoutSec?: number;
-  /**
-   * External services the command needs — a database, a cache. The engine does not
-   * start them; it carries the declaration so a CI-coverage check can place the check
-   * in a job that offers what it needs, and so the report can say why one was skipped.
-   */
-  readonly needs?: readonly string[];
+  /** What the command needs from its environment — see `requires` on ICheck. The engine
+   * starts nothing; it asks the configured environment before spawning. */
+  readonly requires?: readonly string[];
   /** The zone the check is declared in — a wrapped repository command is `consumer`. */
   readonly zone?: TZone;
 
@@ -139,7 +136,6 @@ const SPEC_OPTIONS = {
   shell: { kind: 'object' },
   env: { kind: 'object' },
   shardable: { kind: 'boolean' },
-  needs: { kind: 'array' },
   paths: { kind: 'array' },
   cwd: { kind: 'string' },
   expect: { kind: ['regexp', 'array'] },
@@ -175,8 +171,7 @@ export class CommandCheck implements ICheck {
   readonly hint?: string;
   readonly rule?: ICheckRule;
   readonly timeoutSec?: number;
-  /** Services the command needs; carried for CI placement, never started here. */
-  readonly needs?: readonly string[];
+  readonly requires?: readonly string[];
   /**
    * The command line, readable from outside. A manifest consumer — the CI-coverage
    * audit, a test asserting that a check sweeps by path — needs to know WHAT a wrapped
@@ -212,7 +207,7 @@ export class CommandCheck implements ICheck {
     this.zone = spec.zone ?? 'consumer';
     this.advisory = Boolean(spec.advisory);
     this.exclusive = spec.exclusive;
-    this.needs = spec.needs;
+    this.requires = spec.requires;
     this.hint = spec.hint;
     this.rule = rule;
     // BOTH: the option kills the child, and the check-level deadline ends the WAIT.

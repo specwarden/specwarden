@@ -51,6 +51,8 @@ export interface ICheckIdentity {
   /** Run this check alone under `--jobs` — see `exclusive` on ICheck for what
    * assuming isolation instead costs. */
   readonly exclusive?: boolean;
+  /** What the check needs from its environment — see `requires` on ICheckMeta. */
+  readonly requires?: readonly string[];
   /**
    * Ratchet the check's measurement: `ratchet: 3` tolerates three and fails on a fourth;
    * `ratchet: { id, direction, ceiling }` when the store key is not the check's id or the

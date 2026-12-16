@@ -8,6 +8,7 @@ import {
   CheckRoster,
   DuplicateCheckError,
   type IEngineAdapters,
+  UnknownRequirementError,
   UnknownTierError,
   UnnamedCheckError,
   buildContext,
@@ -126,6 +127,30 @@ describe('CheckRoster — validated at registration', () => {
     reg.register(check({ id: 'c', tier: 'fast' }));
     expect(reg.all().map((c) => c.id)).toEqual(['a', 'b', 'c']);
     expect(reg.forTier('fast').map((c) => c.id)).toEqual(['a', 'c']);
+  });
+});
+
+describe('CheckRoster — the environment’s vocabulary, which a requires is held to', () => {
+  it('refuses a term outside the vocabulary, naming the check, its file and the valid terms', () => {
+    const reg = new CheckRoster({
+      vocabulary: ['postgres', 'redis'],
+      originOf: () => '.specwarden/checks/db.check.mjs',
+    });
+    expect(() => reg.register(check({ id: 'db', requires: ['postgress', 'redis'] }))).toThrow(UnknownRequirementError);
+    expect(() => reg.register(check({ id: 'db', requires: ['postgress', 'redis'] }))).toThrow(
+      "check 'db' (.specwarden/checks/db.check.mjs) requires \"postgress\", which the environment's vocabulary does not hold — " +
+        'expected terms from: postgres, redis.',
+    );
+    reg.register(check({ id: 'db', requires: ['postgres'] }));
+    expect(reg.all().map((c) => c.id)).toEqual(['db']);
+  });
+
+  it('refuses any requires when no environment is configured — a requirement nothing answers is `needs` again', () => {
+    const reg = new CheckRoster();
+    expect(() => reg.register(check({ id: 'db', requires: ['postgres'] }))).toThrow(/declares no `environment`/);
+    reg.register(check({ id: 'plain' }));
+    reg.register(check({ id: 'empty', requires: [] }));
+    expect(reg.all().map((c) => c.id)).toEqual(['plain', 'empty']);
   });
 });
 

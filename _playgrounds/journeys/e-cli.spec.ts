@@ -303,7 +303,7 @@ describe('2. relevance — a commit touching src/a.ts', () => {
     const doc = json(diff, ['check'], { SPECWARDEN_BASE: 'no-such-ref' }) as unknown as { fullRunReason?: string };
     expect(ran(doc as never)).toEqual(ROSTER);
     expect(doc.fullRunReason).toMatch(/could not be read/);
-    expect(Object.keys(json(diff, ['check'])).sort()).toEqual(['results', 'totalMs', 'version']);
+    expect(Object.keys(json(diff, ['check'])).sort()).toEqual(['env', 'results', 'totalMs', 'version']);
   });
 });
 
@@ -347,9 +347,17 @@ describe('3. reporters', () => {
     expect(r).toMatchObject({ status: 0, stderr: '' });
     const doc = parse(r);
     // `--all` is a full run, and the document says why — as the terminal does.
-    expect(Object.keys(doc).sort()).toEqual(['fullRunReason', 'results', 'totalMs', 'version']);
+    expect(Object.keys(doc).sort()).toEqual(['env', 'fullRunReason', 'results', 'totalMs', 'version']);
     expect(doc.version).toBe(1);
-    const keys = ['advisory', 'durationMs', 'findings', 'id', 'ok', 'skipped', 'tier'];
+    // Where the verdicts were reached: with no environment configured, an unnamed laptop —
+    // the platform and the engine are stated either way.
+    expect((doc as unknown as { env: Record<string, unknown> }).env).toMatchObject({
+      name: null,
+      reference: false,
+      os: process.platform,
+      engine: expect.stringMatching(/^\d+\.\d+\.\d+/),
+    });
+    const keys = ['advisory', 'durationMs', 'findings', 'id', 'ok', 'requires', 'skipped', 'tier'];
     for (const row of doc.results) expect(Object.keys(row).sort()).toEqual(keys);
     expect(ids(doc)).toEqual(ROSTER);
     const todo = doc.results.find((x) => x.id === 'no-todo')?.findings.find((f) => f.severity === 'error');

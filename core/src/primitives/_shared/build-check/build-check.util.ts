@@ -66,6 +66,7 @@ export function buildCheck(
     contractVersion: CHECK_CONTRACT_VERSION,
     advisory: identity.advisory,
     exclusive: identity.exclusive,
+    requires: identity.requires,
     hint: identity.hint,
     timeoutSec: identity.timeoutSec,
     rule,

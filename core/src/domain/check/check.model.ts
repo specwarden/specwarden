@@ -1,3 +1,4 @@
+import type { TIncapable } from '../environment/environment.model';
 import type { IVerdict } from '../finding/finding.model';
 import type { TCapability, TTier } from '../vocabulary/vocabulary.constant';
 import type { IClock } from '../ports/clock/clock.port';
@@ -88,6 +89,18 @@ export interface ICheckMeta {
   readonly exclusive?: boolean;
   /** One line telling a human how to fix a failure. */
   readonly hint?: string;
+  /**
+   * What the check needs from the environment it runs in — terms of the vocabulary the
+   * consumer's `environment` declares (`postgres`, `browser`, …). EXECUTED: before the check
+   * runs, the environment is asked for each term; one it lacks makes the check
+   * `incapable:<term>` on a developer's machine and a failure in the reference environment.
+   *
+   * It replaces `needs`, which the engine carried and nothing read, so a check needing a
+   * database that was not there skipped itself and reported green. A requirement is also
+   * where the check is PLACED: a consumer that spreads checks over machines reads it to put
+   * each one where its terms are offered, instead of keeping that table by hand.
+   */
+  readonly requires?: readonly string[];
   /**
    * Give up on this check after this many seconds and fail it, rather than letting the
    * run hang.
@@ -211,7 +224,9 @@ export interface ICheckResult {
   readonly meta: ICheckMeta;
   readonly verdict: IVerdict;
   readonly durationMs: number;
-  /** Set when the check was selected but skipped (by request, or not relevant) — or ran
-   * and could not look (`cannot-tell`: its verdict says why, in `verdict.skipped`). */
-  readonly skipped?: 'not-relevant' | 'by-request' | 'cannot-tell';
+  /** Set when the check was selected but skipped (by request, or not relevant), when its
+   * environment lacks a term it requires outside the reference environment
+   * (`incapable:<term>`) — or when it ran and could not look (`cannot-tell`: its verdict
+   * says why, in `verdict.skipped`). */
+  readonly skipped?: 'not-relevant' | 'by-request' | 'cannot-tell' | TIncapable;
 }

@@ -27,6 +27,7 @@ export class JsonReporter implements IReporter {
       id: r.meta.id,
       tier: r.meta.tier,
       advisory: Boolean(r.meta.advisory),
+      requires: r.meta.requires ?? [],
       skipped: r.skipped ?? null,
       ok: r.verdict.ok,
       durationMs: r.durationMs,
@@ -35,6 +36,9 @@ export class JsonReporter implements IReporter {
     // The reason a run was not filtered travels WITH it: a dashboard reading this could
     // not tell a filtered run from a fail-safe one, which the terminal says in a line.
     const reason = run.fullRunReason === undefined ? {} : { fullRunReason: run.fullRunReason };
-    this.write(`${JSON.stringify({ version: OUTPUT_VERSION, totalMs, ...reason, results: rows }, null, 2)}\n`);
+    // Where the verdicts were reached, so a reader compares a verdict only with one reached
+    // somewhere like it.
+    const env = run.env === undefined ? {} : { env: run.env };
+    this.write(`${JSON.stringify({ version: OUTPUT_VERSION, totalMs, ...env, ...reason, results: rows }, null, 2)}\n`);
   }
 }

@@ -20,6 +20,10 @@ export type { TTier, TCapability, TSeverity } from './vocabulary/vocabulary.cons
 export { changedContaining, changedEnding, changedUnder, resolveWhen } from './relevance/relevance.model';
 export type { IWhenSpec, TWhen } from './relevance/relevance.model';
 
+// Where a run happens and what it offers a check.
+export { incapable } from './environment/environment.model';
+export type { IEnvironment, TIncapable } from './environment/environment.model';
+
 // Findings and verdicts.
 export type { IFinding, IVerdict } from './finding/finding.model';
 

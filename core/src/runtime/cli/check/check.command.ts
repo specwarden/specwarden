@@ -21,6 +21,7 @@ import { type ICliIo, refusal } from '../_shared/cli-io/cli-io.model';
 import { OUTPUT_VERSION } from '../../../contracts/version/version.constant';
 import { CONFIG_DIR } from '../_shared/find-config/find-config.util';
 import type { IParsedArgs } from '../_shared/parse-args/parse-args.util';
+import { engineVersion, runEnvOf } from '../_shared/run-env/run-env.util';
 
 /** The built-ins `--reporter` may name. A consumer's own goes through `config.reporter`. */
 const REPORTERS = ['tty', 'json', 'github'];
@@ -206,6 +207,12 @@ export async function check(
     sharedBuildInputs: config.sharedBuildInputs,
     fullRunTriggers: config.fullRunTriggers,
     denyCapabilities: config.denyCapabilities,
+    environment: config.environment,
+    runEnv: runEnvOf(
+      config.environment,
+      { platform: process.platform, arch: process.arch, node: process.version },
+      engineVersion(),
+    ),
   };
   const runnerEnv = {
     ci: isCi(env),

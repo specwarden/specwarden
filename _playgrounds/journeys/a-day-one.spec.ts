@@ -557,13 +557,14 @@ describe('8. the edges of the CLI', () => {
     expect(migrate.stdout).toContain('config is at version 1, the current version — nothing to migrate.');
     const parsed = JSON.parse(json.stdout) as { results: Record<string, unknown>[] };
     // `--all` is a full run, and the document says why.
-    expect(Object.keys(parsed).sort()).toEqual(['fullRunReason', 'results', 'totalMs', 'version']);
+    expect(Object.keys(parsed).sort()).toEqual(['env', 'fullRunReason', 'results', 'totalMs', 'version']);
     expect(Object.keys(parsed.results[0]).sort()).toEqual([
       'advisory',
       'durationMs',
       'findings',
       'id',
       'ok',
+      'requires',
       'skipped',
       'tier',
     ]);

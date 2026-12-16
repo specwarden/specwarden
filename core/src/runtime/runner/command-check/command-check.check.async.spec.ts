@@ -91,10 +91,14 @@ describe('CommandCheck — a command stopped by a signal', () => {
 });
 
 describe('commandCheck — the factory form', () => {
+  it('refuses `needs`, naming `requires` — a declaration nothing executed is not carried', () => {
+    expect(() => commandCheck({ ...spec, needs: ['postgres'] } as never)).toThrow(/`needs` is not an option.*requires/);
+  });
+
   it('builds the same check the class does, carrying every declaration', () => {
     const built = commandCheck({
       ...spec,
-      needs: ['postgres'],
+      requires: ['postgres'],
       exclusive: true,
       hint: 'start the db',
       zone: 'product',
@@ -105,7 +109,7 @@ describe('commandCheck — the factory form', () => {
       id: 'suite',
       tier: 'heavy',
       cmd: 'run-suite',
-      needs: ['postgres'],
+      requires: ['postgres'],
       exclusive: true,
       hint: 'start the db',
       zone: 'product',

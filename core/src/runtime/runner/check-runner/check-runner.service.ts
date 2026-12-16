@@ -2,13 +2,14 @@ import type {
   ICheck,
   ICheckContext,
   ICheckResult,
+  IEnvironment,
   IFixable,
   IReporter,
   IVerdict,
   TCapability,
   TTier,
 } from '../../../domain';
-import { isFixable } from '../../../domain';
+import { incapable, isFixable } from '../../../domain';
 import type { TSharedBuildInput } from '../../config/config.model';
 import { type IEngineAdapters, buildContext } from '../../container';
 import { CheckRoster } from '../../container/check-roster/check-roster.service';
@@ -71,6 +72,17 @@ export interface ICheckRunnerOptions {
    * to a flag. Speed is not worth a ratchet that silently records the wrong number.
    */
   readonly jobs?: number;
+  /**
+   * Where this run happens and what it offers — the config's `environment`. Absent: no
+   * check may declare `requires` (the roster refuses it), so nothing here is asked.
+   */
+  readonly environment?: IEnvironment;
+  /**
+   * The run document's `env` — where the verdicts were reached, so a reader comparing two
+   * runs compares like with like. Assembled at the composition point, where the platform
+   * and the engine's own version are known; passed through to the reporter untouched.
+   */
+  readonly runEnv?: Readonly<Record<string, unknown>>;
 }
 
 /** The ambient environment, read as data rather than off `process.env` directly,
@@ -141,6 +153,8 @@ export interface IRunResult {
    * from a tier that was never filtered.
    */
   readonly fullRunReason?: string;
+  /** The run document's `env`, as the caller assembled it. */
+  readonly env?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -235,6 +249,8 @@ export class CheckRunner {
 
     const results: ICheckResult[] = [];
     const runStart = this.adapters.clock.monotonicMs();
+    const has = this.answerer(options.environment);
+    const summary = { fullRunReason, env: options.runEnv };
 
     // A run that writes runs alone; see `jobs` on the options.
     const lanes = options.fix || options.tighten ? 1 : Math.max(1, Math.trunc(options.jobs ?? 1));
@@ -247,11 +263,12 @@ export class CheckRunner {
         denied,
         options,
         changed,
+        has,
       });
       results.push(...outcome);
-      this.reporter.runFinished(results, this.adapters.clock.monotonicMs() - runStart, { fullRunReason });
+      this.reporter.runFinished(results, this.adapters.clock.monotonicMs() - runStart, summary);
       const anyFailed = results.some((r) => !r.skipped && !r.verdict.ok && !r.meta.advisory);
-      return { exitCode: anyFailed ? 1 : 0, results, fullRunReason };
+      return { exitCode: anyFailed ? 1 : 0, results, fullRunReason, env: options.runEnv };
     }
 
     for (const check of candidates) {
@@ -287,6 +304,11 @@ export class CheckRunner {
         this.reporter.checkFinished(result);
         continue;
       }
+      const unmet = await this.unmet(check, has, options.environment);
+      if (unmet !== undefined) {
+        results.push(this.report(unmet));
+        continue;
+      }
 
       this.reporter.checkStarted(check);
       const stored = check.ratchet ? this.adapters.ratchets.read(check.ratchet.id)?.value : undefined;
@@ -317,10 +339,10 @@ export class CheckRunner {
       this.reporter.checkFinished(result);
     }
 
-    this.reporter.runFinished(results, this.adapters.clock.monotonicMs() - runStart, { fullRunReason });
+    this.reporter.runFinished(results, this.adapters.clock.monotonicMs() - runStart, summary);
 
     const failed = results.some((r) => !r.skipped && !r.verdict.ok && !r.meta.advisory);
-    return { exitCode: failed ? 1 : 0, results, fullRunReason };
+    return { exitCode: failed ? 1 : 0, results, fullRunReason, env: options.runEnv };
   }
 
   /**
@@ -558,6 +580,7 @@ export class CheckRunner {
       denied: ReadonlySet<TCapability>;
       options: ICheckRunnerOptions;
       changed: readonly string[] | undefined;
+      has: (term: string) => Promise<boolean>;
     },
   ): Promise<readonly ICheckResult[]> {
     const slots = new Array<ICheckResult | undefined>(candidates.length);
@@ -590,7 +613,7 @@ export class CheckRunner {
         if (index >= candidates.length) return;
         const check = candidates[index];
 
-        const decided = this.decide(check, ctx);
+        const decided = this.decide(check, ctx) ?? (await this.unmet(check, ctx.has, ctx.options.environment));
         if (decided) {
           slots[index] = decided;
           flushReady();
@@ -666,6 +689,76 @@ export class CheckRunner {
         ],
       },
     };
+  }
+
+  /**
+   * The environment's answer per term, asked at most once per run.
+   *
+   * Memoised as a PROMISE, so two lanes reaching the same term in the same tick share one
+   * probe rather than racing two. A probe that throws is an answer of "no": the check that
+   * needed it must not run as if it had it.
+   */
+  private answerer(environment: IEnvironment | undefined): (term: string) => Promise<boolean> {
+    const asked = new Map<string, Promise<boolean>>();
+    return (term) => {
+      let answer = asked.get(term);
+      if (answer === undefined) {
+        answer =
+          environment === undefined
+            ? Promise.resolve(false)
+            : (async () => {
+                try {
+                  return Boolean(await environment.has(term));
+                } catch {
+                  return false;
+                }
+              })();
+        asked.set(term, answer);
+      }
+      return answer;
+    };
+  }
+
+  /**
+   * The result of a check whose environment lacks a term it requires — or `undefined` when
+   * nothing is missing and it may run.
+   *
+   * Asked only here, after relevance, the skip list and the capability policy have let the
+   * check through: a probe can be the slowest thing in a run, and a check that would not
+   * have run must not pay for one. Outside the reference environment the check is skipped
+   * as `incapable:<terms>`; inside it the absence is a failure, because a reference
+   * environment that lacks what its checks need is a broken workflow, and a skip there is
+   * how a check needing a database used to go green without one.
+   */
+  private async unmet(
+    check: ICheck,
+    has: (term: string) => Promise<boolean>,
+    environment: IEnvironment | undefined,
+  ): Promise<ICheckResult | undefined> {
+    const requires = check.requires ?? [];
+    if (requires.length === 0) return undefined;
+    const answers = await Promise.all(requires.map((term) => has(term)));
+    const missing = requires.filter((_term, i) => !answers[i]);
+    if (missing.length === 0) return undefined;
+    if (environment?.reference) {
+      return {
+        meta: check,
+        durationMs: 0,
+        verdict: {
+          ok: false,
+          findings: [
+            {
+              severity: 'error',
+              message:
+                `${check.id} requires ${missing.join(', ')}, which this environment (${environment.name}) does not offer. ` +
+                'It is the reference environment, so a missing requirement is a failure, not a skip. It was not run.',
+              ruleId: attributionOf(check),
+            },
+          ],
+        },
+      };
+    }
+    return { meta: check, verdict: { ok: true, findings: [] }, durationMs: 0, skipped: incapable(missing.join(',')) };
   }
 
   /** One check, start to verdict. Never called on a fix/tighten run — those are serial. */
