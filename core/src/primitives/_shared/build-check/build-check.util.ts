@@ -64,8 +64,13 @@ export function buildCheck(
     zone: identity.zone ?? 'consumer',
     capabilities,
     contractVersion: CHECK_CONTRACT_VERSION,
-    advisory: identity.advisory,
+    // Derived, so blocking has one decider: an `importance: 'advisory'` check is advisory
+    // without saying so twice. A disagreement between the two is the roster's to refuse.
+    advisory: identity.advisory ?? (identity.importance === undefined ? undefined : identity.importance === 'advisory'),
+    importance: identity.importance,
+    inputs: identity.inputs,
     exclusive: identity.exclusive,
+    requires: identity.requires,
     hint: identity.hint,
     timeoutSec: identity.timeoutSec,
     rule,

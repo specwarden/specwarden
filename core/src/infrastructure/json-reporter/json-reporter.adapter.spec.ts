@@ -76,6 +76,8 @@ describe('JsonReporter', () => {
       id: 'pass',
       tier: 'heavy',
       advisory: false,
+      importance: 'standard',
+      requires: [],
       skipped: null,
       ok: true,
       durationMs: 5,
@@ -94,7 +96,7 @@ describe('JsonReporter', () => {
     const { reporter, chunks } = capture();
     reporter.runFinished([], 0);
 
-    expect(JSON.parse(chunks[0])).toEqual({ version: 1, totalMs: 0, results: [] });
+    expect(JSON.parse(chunks[0])).toEqual({ version: 2, totalMs: 0, results: [] });
   });
 
   // A dashboard reading the document could not tell a filtered run from a fail-safe one.
@@ -102,7 +104,7 @@ describe('JsonReporter', () => {
     const full = capture();
     full.reporter.runFinished([], 0, { fullRunReason: 'CI with no base' });
     expect(JSON.parse(full.chunks[0])).toEqual({
-      version: 1,
+      version: 2,
       totalMs: 0,
       fullRunReason: 'CI with no base',
       results: [],
@@ -123,7 +125,30 @@ describe('JsonReporter', () => {
       new JsonReporter().runFinished([], 7);
 
       expect(write).toHaveBeenCalledTimes(1);
-      expect(JSON.parse(String(write.mock.calls[0][0]))).toEqual({ version: 1, totalMs: 7, results: [] });
+      expect(JSON.parse(String(write.mock.calls[0][0]))).toEqual({ version: 2, totalMs: 7, results: [] });
     });
+  });
+});
+
+describe('JsonReporter — where the run happened, and what each check required', () => {
+  it('carries env when the run was given one, and each result its requires', () => {
+    const { reporter, chunks } = capture();
+    reporter.runFinished(
+      [result('db', { skipped: 'incapable:postgres' }, { requires: ['postgres'] }), result('plain')],
+      5,
+      { env: { name: 'laptop', reference: false, os: 'win32' } },
+    );
+    const doc = JSON.parse(chunks.join(''));
+    expect(doc.env).toEqual({ name: 'laptop', reference: false, os: 'win32' });
+    expect(doc.results.map((r: { requires: string[]; skipped: string | null }) => [r.requires, r.skipped])).toEqual([
+      [['postgres'], 'incapable:postgres'],
+      [[], null],
+    ]);
+  });
+
+  it('writes no env key when none was assembled', () => {
+    const { reporter, chunks } = capture();
+    reporter.runFinished([result('a')], 1);
+    expect(Object.keys(JSON.parse(chunks.join('')))).not.toContain('env');
   });
 });

@@ -124,3 +124,113 @@ describe('an exclusive check runs alone', () => {
     expect(out.results.map((r) => r.meta.id)).toEqual(['a', 'lonely', 'b']);
   });
 });
+
+/** Which checks were in flight together, as sorted id pairs. */
+function overlaps(log: readonly string[]): string[] {
+  const open = new Set<string>();
+  const pairs = new Set<string>();
+  for (const entry of log) {
+    const [event, id] = entry.split(':');
+    if (event === 'start') {
+      for (const other of open) pairs.add([other, id].sort().join('+'));
+      open.add(id);
+    } else open.delete(id);
+  }
+  return [...pairs].sort();
+}
+
+describe('admission by a memory and CPU budget', () => {
+  const estimates = {
+    big: { memoryMb: 3000, cores: 1 },
+    small: { memoryMb: 1000, cores: 1 },
+    tiny: { memoryMb: 500, cores: 1 },
+  };
+
+  it('does not overlap two checks whose estimates sum past the memory budget', async () => {
+    const log: string[] = [];
+    const { reporter } = recordingReporter();
+    const checks = [timed('big', log), timed('small', log)];
+    await new CheckRunner(rosterOf(checks), adapters([]), reporter).run(
+      { all: true, admission: { memoryMb: 3500, estimates } },
+      ENV,
+    );
+    expect(overlaps(log)).toEqual([]);
+  });
+
+  it('overlaps checks that fit together, with no --jobs: the budget is the only bound', async () => {
+    const log: string[] = [];
+    const { reporter } = recordingReporter();
+    const checks = [timed('big', log), timed('small', log), timed('tiny', log)];
+    await new CheckRunner(rosterOf(checks), adapters([]), reporter).run(
+      { all: true, admission: { memoryMb: 4500, estimates } },
+      ENV,
+    );
+    // big+small = 4000 fits; adding tiny makes 4500, which still fits; nothing is refused.
+    expect(overlaps(log)).toEqual(['big+small', 'big+tiny', 'small+tiny']);
+  });
+
+  it('bounds by cores as well as memory', async () => {
+    const log: string[] = [];
+    const { reporter } = recordingReporter();
+    const checks = [timed('big', log), timed('small', log), timed('tiny', log)];
+    await new CheckRunner(rosterOf(checks), adapters([]), reporter).run(
+      { all: true, admission: { memoryMb: 100_000, cores: 2, estimates } },
+      ENV,
+    );
+    // Any two fit two cores; the third waits for one to finish.
+    let live = 0;
+    let peak = 0;
+    for (const entry of log) {
+      live += entry.startsWith('start:') ? 1 : -1;
+      peak = Math.max(peak, live);
+    }
+    expect(peak).toBe(2);
+  });
+
+  it('lets a later check that fits pass an earlier one that does not', async () => {
+    const log: string[] = [];
+    const { reporter } = recordingReporter();
+    const checks = [timed('small', log, 40), timed('big', log, 5), timed('tiny', log, 5)];
+    await new CheckRunner(rosterOf(checks), adapters([]), reporter).run(
+      { all: true, admission: { memoryMb: 3500, estimates } },
+      ENV,
+    );
+    // big cannot join small (4000 > 3500); tiny can, and does not wait behind big.
+    expect(log.indexOf('start:tiny')).toBeLessThan(log.indexOf('end:small'));
+    expect(log.indexOf('start:big')).toBeGreaterThan(log.indexOf('end:small'));
+  });
+
+  it('runs a check with no estimate, or one over the budget on its own, alone', async () => {
+    const log: string[] = [];
+    const { reporter } = recordingReporter();
+    const checks = [timed('small', log), timed('unknown', log), timed('tiny', log), timed('huge', log)];
+    await new CheckRunner(rosterOf(checks), adapters([]), reporter).run(
+      { all: true, admission: { memoryMb: 4000, estimates: { ...estimates, huge: { memoryMb: 9000, cores: 1 } } } },
+      ENV,
+    );
+    expect(overlaps(log).filter((pair) => pair.includes('unknown') || pair.includes('huge'))).toEqual([]);
+    expect(log.filter((e) => e.startsWith('end:'))).toHaveLength(4);
+  });
+
+  it('still holds --jobs when both are given', async () => {
+    const log: string[] = [];
+    const { reporter } = recordingReporter();
+    const checks = [timed('small', log), timed('tiny', log)];
+    await new CheckRunner(rosterOf(checks), adapters([]), reporter).run(
+      { all: true, jobs: 1, admission: { memoryMb: 100_000, estimates } },
+      ENV,
+    );
+    expect(overlaps(log)).toEqual([]);
+  });
+
+  it('is ignored by a writing run', async () => {
+    const log: string[] = [];
+    const { reporter } = recordingReporter();
+    const checks = [timed('small', log), timed('tiny', log)];
+    await new CheckRunner(rosterOf(checks), adapters([]), reporter).run(
+      { all: true, fix: true, admission: { memoryMb: 100_000, estimates } },
+      ENV,
+    );
+    expect(overlaps(log)).toEqual([]);
+  });
+});

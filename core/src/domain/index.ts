@@ -11,8 +11,8 @@ export { ZONES } from './zone/zone.model';
 export type { TZone } from './zone/zone.model';
 
 // Vocabularies and the contract version.
-export { TIERS, CAPABILITIES, SEVERITIES, CHECK_CONTRACT_VERSION } from './vocabulary/vocabulary.constant';
-export type { TTier, TCapability, TSeverity } from './vocabulary/vocabulary.constant';
+export { TIERS, IMPORTANCES, CAPABILITIES, SEVERITIES, CHECK_CONTRACT_VERSION } from './vocabulary/vocabulary.constant';
+export type { TTier, TImportance, TCapability, TSeverity } from './vocabulary/vocabulary.constant';
 
 // When a check matters. It lives in the domain because it is part of a check's own
 // declaration — a factory that could not carry it silently made every check it built
@@ -20,11 +20,15 @@ export type { TTier, TCapability, TSeverity } from './vocabulary/vocabulary.cons
 export { changedContaining, changedEnding, changedUnder, resolveWhen } from './relevance/relevance.model';
 export type { IWhenSpec, TWhen } from './relevance/relevance.model';
 
+// Where a run happens and what it offers a check.
+export { incapable } from './environment/environment.model';
+export type { IEnvironment, TIncapable } from './environment/environment.model';
+
 // Findings and verdicts.
 export type { IFinding, IVerdict } from './finding/finding.model';
 
 // Checks.
-export { isFixable } from './check/check.model';
+export { importanceOf, isFixable } from './check/check.model';
 export type {
   ICheck,
   ICheckContext,
@@ -88,6 +92,7 @@ export type {
   IFileWriter,
   IProcessOptions,
   IProcessResult,
+  IProcessUsage,
   IProcessRunner,
   IRatchetStore,
   IReporter,

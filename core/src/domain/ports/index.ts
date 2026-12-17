@@ -4,7 +4,12 @@ export { FileNotFoundError } from './file-source/file-source.port';
 export type { IFileSource } from './file-source/file-source.port';
 export type { IFileWriter } from './file-writer/file-writer.port';
 export type { IVcs } from './vcs/vcs.port';
-export type { IProcessOptions, IProcessResult, IProcessRunner } from './process-runner/process-runner.port';
+export type {
+  IProcessOptions,
+  IProcessResult,
+  IProcessRunner,
+  IProcessUsage,
+} from './process-runner/process-runner.port';
 export type { IClock } from './clock/clock.port';
 export type { IReporter, IRunSummary } from './reporter/reporter.port';
 export type { IRatchetStore } from './ratchet-store/ratchet-store.port';

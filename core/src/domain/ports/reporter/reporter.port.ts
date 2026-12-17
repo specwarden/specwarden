@@ -26,4 +26,7 @@ export interface IRunSummary {
    * unreadable range, CI with no base — or absent when it did. A run that filtered
    * nothing and a run that filtered everything look alike without it. */
   readonly fullRunReason?: string;
+  /** Where the verdicts were reached — the platform, the engine, and what the configured
+   * environment says of itself. Absent when the caller assembled none. */
+  readonly env?: Readonly<Record<string, unknown>>;
 }

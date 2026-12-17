@@ -96,13 +96,86 @@ describe('--list', () => {
   it('prints the roster as JSON under --json — it printed the tab-separated list', async () => {
     const s = setup([inert('a'), inert('b', { tier: 'heavy', advisory: true, exclusive: true })]);
     expect(await s.run({ list: true, json: true })).toBe(0);
+    const always = { run: true, reason: 'it runs on every change (relevant with no file changed)' };
     expect(JSON.parse(s.out())).toEqual({
-      version: 1,
+      version: 2,
       checks: [
-        { id: 'a', title: 'a title', tier: 'fast', advisory: false, exclusive: false },
-        { id: 'b', title: 'b title', tier: 'heavy', advisory: true, exclusive: true },
+        {
+          id: 'a',
+          title: 'a title',
+          tier: 'fast',
+          importance: 'standard',
+          requires: [],
+          advisory: false,
+          exclusive: false,
+          shardable: false,
+          relevance: always,
+        },
+        {
+          id: 'b',
+          title: 'b title',
+          tier: 'heavy',
+          importance: 'advisory',
+          requires: [],
+          advisory: true,
+          exclusive: true,
+          shardable: false,
+          relevance: always,
+        },
       ],
     });
+  });
+
+  // A consumer laying checks out across machines reads this, not the source: whether THIS
+  // change runs each check, and why — one derivation with the run itself.
+  it('says, per check, whether the change runs it and why; a full run says so once at the top', async () => {
+    const checks = [
+      inert('ts', { when: (f) => f.some((x) => x.endsWith('.ts')) }),
+      inert('md', { when: (f) => f.some((x) => x.endsWith('.md')) }),
+    ];
+    const s = setup(checks, testContext({ changed: ['src/a.ts'] }).vcs);
+    await s.run({ list: true, json: true });
+    const doc = JSON.parse(s.out());
+    expect(doc.fullRunReason).toBeUndefined();
+    expect(doc.checks.map((c: { id: string; relevance: unknown }) => [c.id, c.relevance])).toEqual([
+      ['ts', { run: true, reason: 'the change touches it (1 changed file(s))' }],
+      ['md', { run: false, reason: 'none of 1 changed file(s) is its subject' }],
+    ]);
+
+    const all = setup(checks, testContext({ changed: ['src/a.ts'] }).vcs);
+    await all.run({ list: true, json: true, all: true });
+    const full = JSON.parse(all.out());
+    expect(full.fullRunReason).toMatch(/requested explicitly/);
+    expect(full.checks[1].relevance).toEqual({
+      run: true,
+      reason: expect.stringMatching(/^full run — requested explicitly/),
+    });
+  });
+
+  it('carries requires, importance and the inputs hash — and the error, not a hash, for inputs matching nothing', async () => {
+    const t = testContext({ changed: [], tree: { 'cov/a.json': '{}' } });
+    const roster = new CheckRoster({ vocabulary: ['postgres'] });
+    roster.registerAll([
+      inert('db', { requires: ['postgres'], importance: 'critical' }),
+      inert('cov', { inputs: ['cov/**'] }),
+      inert('ghost', { inputs: ['nothing/**'] }),
+    ]);
+    let out = '';
+    const config: ISpecwardenConfig = {
+      adapters: () => ({ vcs: t.vcs, files: t.files, clock: t.clock, proc: t.proc }),
+    };
+    await check(
+      args({ list: true, json: true }),
+      config,
+      roster,
+      '/repo',
+      {},
+      { out: (x) => (out += x), err: () => {} },
+    );
+    const [db, cov, ghost] = JSON.parse(out).checks;
+    expect(db).toMatchObject({ requires: ['postgres'], importance: 'critical' });
+    expect(cov).toMatchObject({ inputs: ['cov/**'], inputsHash: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(ghost).toMatchObject({ inputsHash: null, inputsError: expect.stringMatching(/matches no tracked file/) });
   });
 
   it('refuses an id outside the named tier, as a run does', async () => {

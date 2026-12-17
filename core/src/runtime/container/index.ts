@@ -5,6 +5,8 @@ export {
   CheckRoster,
   CheckContractVersionError,
   DuplicateCheckError,
+  ImportanceError,
+  UnknownRequirementError,
   UnknownTierError,
   UnnamedCheckError,
 } from './check-roster/check-roster.service';

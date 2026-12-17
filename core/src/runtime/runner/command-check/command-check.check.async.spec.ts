@@ -83,6 +83,28 @@ describe('CommandCheck — a command stopped by a signal', () => {
    * A killed command has no exit code. "exited null" reads as a bug in the check; the
    * phrase says what happened, and the sentence still names the command.
    */
+  it('carries what the subprocess used onto the verdict, and names a SIGKILL as the likely out-of-memory kill', async () => {
+    const { ctx } = asyncContext({
+      status: null,
+      signal: 'SIGKILL',
+      stdout: '',
+      stderr: '',
+      usage: { peakRssMb: 6900, cpuMs: 61_000 },
+    });
+    const verdict = await new CommandCheck(spec).run(ctx);
+    expect(verdict.usage).toEqual({ peakRssMb: 6900, cpuMs: 61_000, signal: 'SIGKILL' });
+    expect(errorsOf(verdict)).toEqual([
+      'suite was killed by SIGKILL — on Linux most often the out-of-memory killer; compare its peak memory with the machine — run-suite',
+    ]);
+  });
+
+  it('carries the usage on a passing verdict too, and no usage when the adapter measured nothing', async () => {
+    const measured = asyncContext({ status: 0, stdout: '', stderr: '', usage: { peakRssMb: 12, cpuMs: 40 } });
+    expect((await new CommandCheck(spec).run(measured.ctx)).usage).toEqual({ peakRssMb: 12, cpuMs: 40, signal: null });
+    const bare = asyncContext({ status: 0, stdout: '', stderr: '' });
+    expect((await new CommandCheck(spec).run(bare.ctx)).usage).toBeUndefined();
+  });
+
   it('says the command was stopped by a signal rather than printing a null exit', async () => {
     const { ctx } = asyncContext({ status: null, stdout: '', stderr: '' });
 
@@ -91,10 +113,24 @@ describe('CommandCheck — a command stopped by a signal', () => {
 });
 
 describe('commandCheck — the factory form', () => {
+  it('derives advisory from importance, and carries importance and inputs', () => {
+    expect(commandCheck({ ...spec, importance: 'advisory' })).toMatchObject({ advisory: true, importance: 'advisory' });
+    expect(commandCheck({ ...spec, importance: 'critical', inputs: ['coverage/**'] })).toMatchObject({
+      advisory: false,
+      importance: 'critical',
+      inputs: ['coverage/**'],
+    });
+    expect(() => commandCheck({ ...spec, inputs: [] })).toThrow(/`inputs` is empty/);
+  });
+
+  it('refuses `needs`, naming `requires` — a declaration nothing executed is not carried', () => {
+    expect(() => commandCheck({ ...spec, needs: ['postgres'] } as never)).toThrow(/`needs` is not an option.*requires/);
+  });
+
   it('builds the same check the class does, carrying every declaration', () => {
     const built = commandCheck({
       ...spec,
-      needs: ['postgres'],
+      requires: ['postgres'],
       exclusive: true,
       hint: 'start the db',
       zone: 'product',
@@ -105,7 +141,7 @@ describe('commandCheck — the factory form', () => {
       id: 'suite',
       tier: 'heavy',
       cmd: 'run-suite',
-      needs: ['postgres'],
+      requires: ['postgres'],
       exclusive: true,
       hint: 'start the db',
       zone: 'product',

@@ -176,7 +176,7 @@ describe('doctor --json', () => {
 
     expect(code).toBe(0);
     expect(JSON.parse(out)).toEqual({
-      version: 1,
+      version: 2,
       checks: [
         {
           id: 'a',

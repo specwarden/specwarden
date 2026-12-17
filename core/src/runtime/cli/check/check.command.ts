@@ -1,6 +1,7 @@
-import { join } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
-import type { ICheck, IReporter } from '../../../domain';
+import { importanceOf, type ICheck, type IReporter } from '../../../domain';
 import {
   ChildProcessRunner,
   GithubReporter,
@@ -12,8 +13,9 @@ import {
   SystemClock,
   TtyReporter,
 } from '../../../infrastructure';
-import { CheckRunner, RunnerUsageError } from '../../runner';
+import { CheckRunner, RunnerUsageError, estimatesProblem, type IAdmissionBudget } from '../../runner';
 import { selectChecks } from '../../runner/check-runner/check-runner.service';
+import { inputsHashOf } from '../../runner/inputs-hash/inputs-hash.util';
 import { didYouMean } from '../../_shared/did-you-mean/did-you-mean.util';
 import type { CheckRoster, IEngineAdapters } from '../../container';
 import type { ISpecwardenConfig } from '../../config/config.model';
@@ -21,6 +23,7 @@ import { type ICliIo, refusal } from '../_shared/cli-io/cli-io.model';
 import { OUTPUT_VERSION } from '../../../contracts/version/version.constant';
 import { CONFIG_DIR } from '../_shared/find-config/find-config.util';
 import type { IParsedArgs } from '../_shared/parse-args/parse-args.util';
+import { engineVersion, runEnvOf } from '../_shared/run-env/run-env.util';
 
 /** The built-ins `--reporter` may name. A consumer's own goes through `config.reporter`. */
 const REPORTERS = ['tty', 'json', 'github'];
@@ -52,6 +55,43 @@ function shardProblem(shard: string | undefined): string | undefined {
 function jobsProblem(jobs: string | undefined): string | undefined {
   if (jobs === undefined || /^[1-9]\d*$/.test(jobs)) return undefined;
   return `--jobs must be a positive whole number of checks to run at once; got "${jobs}"`;
+}
+
+/**
+ * The admission the line asked for, or why it cannot be used. A budget and the estimates come
+ * together: a budget with nothing to measure checks against would run every check alone, and
+ * estimates with no budget would change nothing — both are a line that does not do what it
+ * says, so both are refused rather than run.
+ */
+export function admissionFrom(
+  args: Pick<IParsedArgs, 'memoryBudgetMb' | 'cpuBudget' | 'estimates'>,
+  read: (path: string) => string,
+): { admission?: IAdmissionBudget; problem?: string } {
+  const budgets = { '--memory-budget-mb': args.memoryBudgetMb, '--cpu-budget': args.cpuBudget };
+  for (const [flag, value] of Object.entries(budgets))
+    if (value !== undefined && !(/^\d+(\.\d+)?$/.test(value) && Number(value) > 0))
+      return { problem: `${flag} must be a positive number; got "${value}"` };
+  const budgeted = args.memoryBudgetMb !== undefined || args.cpuBudget !== undefined;
+  if (!budgeted && args.estimates === undefined) return {};
+  if (!budgeted)
+    return { problem: '--estimates admits nothing without a budget — add --memory-budget-mb, --cpu-budget, or both' };
+  if (args.estimates === undefined)
+    return { problem: 'a budget admits by estimates — add --estimates <path> naming { "<id>": { memoryMb, cores } }' };
+  let document: unknown;
+  try {
+    document = JSON.parse(read(args.estimates));
+  } catch (error) {
+    return { problem: `--estimates "${args.estimates}" could not be read as JSON: ${(error as Error).message}` };
+  }
+  const problem = estimatesProblem(document);
+  if (problem !== undefined) return { problem: `--estimates "${args.estimates}": ${problem}` };
+  return {
+    admission: {
+      ...(args.memoryBudgetMb === undefined ? {} : { memoryMb: Number(args.memoryBudgetMb) }),
+      ...(args.cpuBudget === undefined ? {} : { cores: Number(args.cpuBudget) }),
+      estimates: document as IAdmissionBudget['estimates'],
+    },
+  };
 }
 
 /**
@@ -87,6 +127,64 @@ function builtInReporter(args: IParsedArgs, env: NodeJS.ProcessEnv, io: ICliIo):
   if (named === 'github') return new GithubReporter(io.out);
   return new TtyReporter(io.out, { showSkipped: args.showSkipped, slowest: 3 });
 }
+
+/** The real adapters, with whatever the consumer replaces spread over them. */
+function adaptersFor(config: ISpecwardenConfig, root: string): IEngineAdapters {
+  const proc = new ChildProcessRunner(root);
+  const defaults: IEngineAdapters = {
+    files: new NodeFileSource(root),
+    vcs: new GitVcs(proc, root),
+    proc,
+    clock: new SystemClock(),
+    writer: new NodeFileWriter(root),
+    ratchets: new JsonRatchetStore((id) => join(root, CONFIG_DIR, 'ratchets', `${id}.json`)),
+  };
+  // The consumer may replace any port. Spread over the defaults rather than
+  // substituted for them, so overriding one does not oblige a caller to construct
+  // the other five — the reason this is a socket and not a required field.
+  return { ...defaults, ...config.adapters?.(defaults, { root }) };
+}
+
+/** A `--base` typed on the line that names no commit, as a refusal — or `undefined`. */
+function baseProblem(args: IParsedArgs, adapters: IEngineAdapters): string | undefined {
+  // An unresolvable one was read as an unreadable range — the fail-safe full run, exit 0,
+  // blaming "the range" — so a typo was indistinguishable from a shallow clone. The
+  // environment's base stays fail-safe: it is set once for a whole job, and never printed.
+  if (args.base === undefined || adapters.vcs.refExists(args.base)) return undefined;
+  return `--base ${args.base} does not resolve to a commit here — name a branch, a tag or a commit that exists`;
+}
+
+const SILENT: IReporter = { checkStarted: () => {}, checkFinished: () => {}, runFinished: () => {} };
+
+/**
+ * Both reporters, in order: the one the line selected prints, and the run document is ALSO
+ * written to a file. A CI job wants both — the terminal for the person reading the log, the
+ * document for the program that records the run — and `--reporter json` gave it only one.
+ */
+function tee(first: IReporter, second: IReporter): IReporter {
+  return {
+    checkStarted: (meta) => {
+      first.checkStarted(meta);
+      second.checkStarted(meta);
+    },
+    checkFinished: (result) => {
+      first.checkFinished(result);
+      second.checkFinished(result);
+    },
+    runFinished: (results, totalMs, run) => {
+      first.runFinished(results, totalMs, run);
+      second.runFinished(results, totalMs, run);
+    },
+  };
+}
+
+/** A sink that writes the whole document to `path`, creating its directory. */
+const fileSink =
+  (path: string) =>
+  (text: string): void => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, text);
+  };
 
 /**
  * `check` — the command the whole engine exists for, plus the two questions asked
@@ -130,15 +228,53 @@ export async function check(
       return 2;
     }
     if (args.json) {
-      const rows = selected.map((c) => ({
-        id: c.id,
-        title: c.title,
-        tier: c.tier,
-        advisory: Boolean(c.advisory),
-        exclusive: Boolean(c.exclusive),
-      }));
+      // What a consumer laying checks out needs to know of each, without running any: what
+      // it requires, how much it matters, whether it may be split, the hash of its whole
+      // subject — and whether THIS change would run it, with the reason.
+      const adapters = adaptersFor(config, root);
+      const badBase = baseProblem(args, adapters);
+      if (badBase !== undefined) {
+        io.err(refusal(badBase));
+        return 2;
+      }
+      const relevance = new CheckRunner(roster, adapters, SILENT).relevance(
+        {
+          base: args.base,
+          all: args.all,
+          sharedBuildInputs: config.sharedBuildInputs,
+          fullRunTriggers: config.fullRunTriggers,
+        },
+        { ci: isCi(env), all: env.SPECWARDEN_ALL === '1', base: env.SPECWARDEN_BASE },
+      );
+      const rows = selected.map((c) => {
+        let inputs = {};
+        if (c.inputs !== undefined && c.inputs.length > 0) {
+          try {
+            inputs = { inputs: c.inputs, inputsHash: inputsHashOf(c.inputs, adapters.vcs, adapters.files) };
+          } catch (err) {
+            inputs = {
+              inputs: c.inputs,
+              inputsHash: null,
+              inputsError: err instanceof Error ? err.message : String(err),
+            };
+          }
+        }
+        return {
+          id: c.id,
+          title: c.title,
+          tier: c.tier,
+          importance: importanceOf(c),
+          requires: c.requires ?? [],
+          ...inputs,
+          advisory: Boolean(c.advisory),
+          exclusive: Boolean(c.exclusive),
+          shardable: Boolean((c as { readonly shardable?: boolean }).shardable),
+          relevance: relevance.of(c),
+        };
+      });
+      const reason = relevance.fullRunReason === undefined ? {} : { fullRunReason: relevance.fullRunReason };
       // One document, versioned like every other the command line prints.
-      io.out(`${JSON.stringify({ version: OUTPUT_VERSION, checks: rows })}\n`);
+      io.out(`${JSON.stringify({ version: OUTPUT_VERSION, ...reason, checks: rows })}\n`);
     } else
       for (const c of selected)
         io.out(`${c.id}	${c.title}
@@ -156,40 +292,35 @@ export async function check(
     io.err(refusal(jobsError));
     return 2;
   }
+  // Resolved against the directory the command was typed in, as any path on a command line is.
+  const admitted = admissionFrom(args, (path) => readFileSync(resolve(process.cwd(), path), 'utf8'));
+  if (admitted.problem !== undefined) {
+    io.err(refusal(admitted.problem));
+    return 2;
+  }
   if (args.reporter !== undefined && !REPORTERS.includes(args.reporter)) {
     io.err(refusal(`unknown reporter "${args.reporter}" — expected one of: ${REPORTERS.join(', ')}`));
     return 2;
   }
 
-  const proc = new ChildProcessRunner(root);
-  const defaults: IEngineAdapters = {
-    files: new NodeFileSource(root),
-    vcs: new GitVcs(proc, root),
-    proc,
-    clock: new SystemClock(),
-    writer: new NodeFileWriter(root),
-    ratchets: new JsonRatchetStore((id) => join(root, CONFIG_DIR, 'ratchets', `${id}.json`)),
-  };
-  // The consumer may replace any port. Spread over the defaults rather than
-  // substituted for them, so overriding one does not oblige a caller to construct
-  // the other five — the reason this is a socket and not a required field.
-  const adapters: IEngineAdapters = { ...defaults, ...config.adapters?.(defaults, { root }) };
-
-  // A `--base` typed on the line must name a commit. An unresolvable one was read as an
-  // unreadable range — the fail-safe full run, exit 0, blaming "the range" — so a typo
-  // was indistinguishable from a shallow clone. The environment's base stays fail-safe:
-  // it is set once for a whole job, and the value is never printed.
-  if (args.base !== undefined && !adapters.vcs.refExists(args.base)) {
-    io.err(
-      refusal(`--base ${args.base} does not resolve to a commit here — name a branch, a tag or a commit that exists`),
-    );
+  const adapters = adaptersFor(config, root);
+  const badBase = baseProblem(args, adapters);
+  if (badBase !== undefined) {
+    io.err(refusal(badBase));
     return 2;
   }
 
   // Whether stdout belongs to a machine: a document or annotations that a stray line of
   // prose would corrupt. A consumer's own reporter is treated as one — its stdout is its own.
   const machine = config.reporter !== undefined || reporterName(args, env) !== 'tty';
-  const reporter = config.reporter ? config.reporter({ json: args.json, out: io.out }) : builtInReporter(args, env, io);
+  const selectedReporter = config.reporter
+    ? config.reporter({ json: args.json, out: io.out })
+    : builtInReporter(args, env, io);
+  // Resolved against the directory the command was typed in, as any path on a command line is.
+  const reporter =
+    args.jsonOut === undefined
+      ? selectedReporter
+      : tee(selectedReporter, new JsonReporter(fileSink(resolve(process.cwd(), args.jsonOut))));
   const runner = new CheckRunner(roster, adapters, reporter);
 
   const runnerOptions = {
@@ -203,9 +334,16 @@ export async function check(
     ifRelevant: args.ifRelevant,
     // The flag wins over the config, and both are ignored by a writing run.
     jobs: args.jobs !== undefined ? Number(args.jobs) : config.jobs,
+    admission: admitted.admission,
     sharedBuildInputs: config.sharedBuildInputs,
     fullRunTriggers: config.fullRunTriggers,
     denyCapabilities: config.denyCapabilities,
+    environment: config.environment,
+    runEnv: runEnvOf(
+      config.environment,
+      { platform: process.platform, arch: process.arch, node: process.version },
+      engineVersion(),
+    ),
   };
   const runnerEnv = {
     ci: isCi(env),

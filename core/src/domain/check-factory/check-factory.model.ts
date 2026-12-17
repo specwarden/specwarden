@@ -1,7 +1,7 @@
 import type { ICheck, ICheckRule } from '../check/check.model';
 import type { TRatchetInput } from '../ratchet/ratchet.model';
 import type { TWhen } from '../relevance/relevance.model';
-import type { TTier } from '../vocabulary/vocabulary.constant';
+import type { TImportance, TTier } from '../vocabulary/vocabulary.constant';
 import type { TZone } from '../zone/zone.model';
 
 /**
@@ -32,6 +32,10 @@ export interface ICheckIdentity {
   readonly tier: TTier;
   readonly zone?: TZone;
   readonly advisory?: boolean;
+  /** How much the check matters; `advisory` is derived from it. See ICheckMeta. */
+  readonly importance?: TImportance;
+  /** Globs of the files that are the check's whole subject. See ICheckMeta. */
+  readonly inputs?: readonly string[];
   /**
    * When this check matters — a predicate over the changed set, or the declarative
    * form. Absent means always relevant.
@@ -51,6 +55,8 @@ export interface ICheckIdentity {
   /** Run this check alone under `--jobs` — see `exclusive` on ICheck for what
    * assuming isolation instead costs. */
   readonly exclusive?: boolean;
+  /** What the check needs from its environment — see `requires` on ICheckMeta. */
+  readonly requires?: readonly string[];
   /**
    * Ratchet the check's measurement: `ratchet: 3` tolerates three and fails on a fourth;
    * `ratchet: { id, direction, ceiling }` when the store key is not the check's id or the

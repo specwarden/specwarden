@@ -139,7 +139,7 @@ describe('main, once a config is found', () => {
       expect(cap.err()).toBe('doctor prints tty or json, not "github".\n');
       const json = captureIo();
       expect(await main(['doctor', '--reporter', 'json'], {}, dir, json.io)).toBe(0);
-      expect((JSON.parse(json.out()) as { version: number }).version).toBe(1);
+      expect((JSON.parse(json.out()) as { version: number }).version).toBe(2);
     });
 
     // Read as "no config", the old file made every command say there was nothing to run.
@@ -165,7 +165,7 @@ describe('main, once a config is found', () => {
       const cap = captureIo();
       expect(await main(['check', 'b', '--json'], {}, dir, cap.io)).toBe(0);
       const doc = JSON.parse(cap.out()) as { version: number; results: { id: string }[] };
-      expect([doc.version, doc.results.map((r) => r.id)]).toEqual([1, ['b']]);
+      expect([doc.version, doc.results.map((r) => r.id)]).toEqual([2, ['b']]);
     });
 
     it('runs a check discovered in the tree, and says how many it discovered', async () => {

@@ -10,6 +10,8 @@ import {
   CheckContractVersionError,
   CheckRoster,
   DuplicateCheckError,
+  ImportanceError,
+  UnknownRequirementError,
   UnknownTierError,
   UnnamedCheckError,
 } from '../../container';
@@ -56,6 +58,8 @@ const LOAD_ERRORS = [
   CheckDiscoveryError,
   CheckContractVersionError,
   DuplicateCheckError,
+  ImportanceError,
+  UnknownRequirementError,
   UnknownTierError,
   UnnamedCheckError,
 ];
@@ -77,7 +81,8 @@ export const USAGE =
   '  every day\n' +
   '    check  [<id>...] [--tier <name>] [--id <id>] [--base <ref>] [--shard i/N] [--jobs N]\n' +
   '           [--all] [--if-relevant] [--relevance] [--list] [--fix] [--tighten]\n' +
-  '           [--reporter tty|json|github] [--json] [--show-skipped]\n' +
+  '           [--reporter tty|json|github] [--json] [--json-out <path>] [--show-skipped]\n' +
+  '           [--memory-budget-mb N] [--cpu-budget N] [--estimates <path>]\n' +
   '    new    <check-id> [--family <folder>]   scaffold a check and its test\n' +
   '    doctor [--json]                  the roster, capabilities, ownership, rule coverage\n\n' +
   '  occasionally\n' +
@@ -315,7 +320,11 @@ export async function main(
     const tree = await loadConsumerTree(new NodeFileSource(found.root), CONFIG_DIR, config);
     // A tier is held to the vocabulary HERE, where the vocabulary is known: a factory
     // cannot know a repository's custom tiers.
-    roster = new CheckRoster({ tiers, originOf: (c) => tree.origins.get(c) });
+    roster = new CheckRoster({
+      tiers,
+      vocabulary: config.environment?.vocabulary,
+      originOf: (c) => tree.origins.get(c),
+    });
     roster.registerAll(tree.checks);
     rules = tree.rulesDeclared ? tree.rules : undefined;
     // What the loader decided answers a question ABOUT the roster — `doctor`, `check

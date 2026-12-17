@@ -2,18 +2,21 @@ import type {
   ICheck,
   ICheckContext,
   ICheckResult,
+  IEnvironment,
   IFixable,
   IReporter,
   IVerdict,
   TCapability,
   TTier,
 } from '../../../domain';
-import { isFixable } from '../../../domain';
+import { incapable, isFixable } from '../../../domain';
 import type { TSharedBuildInput } from '../../config/config.model';
 import { type IEngineAdapters, buildContext } from '../../container';
 import { CheckRoster } from '../../container/check-roster/check-roster.service';
 import { didYouMean } from '../../_shared/did-you-mean/did-you-mean.util';
 import { attributionOf } from '../../../primitives/_shared';
+import { inputsHashOf } from '../inputs-hash/inputs-hash.util';
+import { Admission, type IAdmissionBudget } from '../admission/admission.util';
 
 /** What the caller asked for on the command line. */
 export interface ICheckRunnerOptions {
@@ -71,6 +74,25 @@ export interface ICheckRunnerOptions {
    * to a flag. Speed is not worth a ratchet that silently records the wrong number.
    */
   readonly jobs?: number;
+  /**
+   * Where this run happens and what it offers — the config's `environment`. Absent: no
+   * check may declare `requires` (the roster refuses it), so nothing here is asked.
+   */
+  readonly environment?: IEnvironment;
+  /**
+   * The run document's `env` — where the verdicts were reached, so a reader comparing two
+   * runs compares like with like. Assembled at the composition point, where the platform
+   * and the engine's own version are known; passed through to the reporter untouched.
+   */
+  readonly runEnv?: Readonly<Record<string, unknown>>;
+  /**
+   * Admit checks by what they are expected to hold rather than by count: a check starts only
+   * while the running checks' estimates plus its own fit the memory and CPU budgets. See
+   * `Admission` for the rule and why an unestimated check runs alone. Given without `jobs`,
+   * the budget is the only bound; given with it, both hold. Ignored, like `jobs`, by a
+   * writing run.
+   */
+  readonly admission?: IAdmissionBudget;
 }
 
 /** The ambient environment, read as data rather than off `process.env` directly,
@@ -120,12 +142,22 @@ function attributed(verdict: IVerdict, check: ICheck): IVerdict {
 const couldNotLook = (verdict: IVerdict): boolean =>
   verdict.ok && typeof verdict.skipped === 'string' && verdict.skipped.trim() !== '';
 
-/** A check's result — skipped as `cannot-tell` when its verdict says it could not look, so
- * no reporter counts it as a pass. */
-function resultOf(check: ICheck, verdict: IVerdict, durationMs: number): ICheckResult {
+/**
+ * A check's result — skipped as `cannot-tell` when its verdict says it could not look, so no
+ * reporter counts it as a pass — carrying when it started and what its subprocess used.
+ * A check that ran no measured subprocess reports `null` for both measurements: it was not
+ * measured, which is not the same as using nothing.
+ */
+function resultOf(check: ICheck, verdict: IVerdict, durationMs: number, startMs: number): ICheckResult {
+  const used = {
+    startMs,
+    peakRssMb: verdict.usage?.peakRssMb ?? null,
+    cpuMs: verdict.usage?.cpuMs ?? null,
+    signal: verdict.usage?.signal ?? null,
+  };
   return couldNotLook(verdict)
-    ? { meta: check, verdict, durationMs, skipped: 'cannot-tell' }
-    : { meta: check, verdict, durationMs };
+    ? { meta: check, verdict, durationMs, skipped: 'cannot-tell', ...used }
+    : { meta: check, verdict, durationMs, ...used };
 }
 
 /** How a run ended: the exit code plus the results, so a caller (and a test) can
@@ -141,6 +173,8 @@ export interface IRunResult {
    * from a tier that was never filtered.
    */
   readonly fullRunReason?: string;
+  /** The run document's `env`, as the caller assembled it. */
+  readonly env?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -210,6 +244,9 @@ export function selectChecks(
  * is indistinguishable from a tier nobody ever filtered.
  */
 export class CheckRunner {
+  /** When the current run started, so each result's `startMs` is measured from it. */
+  private runStart = 0;
+
   constructor(
     private readonly roster: CheckRoster,
     private readonly adapters: IEngineAdapters,
@@ -235,9 +272,15 @@ export class CheckRunner {
 
     const results: ICheckResult[] = [];
     const runStart = this.adapters.clock.monotonicMs();
+    this.runStart = runStart;
+    const has = this.answerer(options.environment);
+    const summary = { fullRunReason, env: options.runEnv };
 
     // A run that writes runs alone; see `jobs` on the options.
-    const lanes = options.fix || options.tighten ? 1 : Math.max(1, Math.trunc(options.jobs ?? 1));
+    // A budget with no count bound admits as many as fit, so it needs a lane per candidate.
+    const writes = options.fix || options.tighten;
+    const count = options.jobs ?? (options.admission ? candidates.length : 1);
+    const lanes = writes ? 1 : Math.max(1, Math.trunc(count));
 
     if (lanes > 1) {
       const outcome = await this.runConcurrently(candidates, lanes, {
@@ -247,11 +290,12 @@ export class CheckRunner {
         denied,
         options,
         changed,
+        has,
       });
       results.push(...outcome);
-      this.reporter.runFinished(results, this.adapters.clock.monotonicMs() - runStart, { fullRunReason });
+      this.reporter.runFinished(results, this.adapters.clock.monotonicMs() - runStart, summary);
       const anyFailed = results.some((r) => !r.skipped && !r.verdict.ok && !r.meta.advisory);
-      return { exitCode: anyFailed ? 1 : 0, results, fullRunReason };
+      return { exitCode: anyFailed ? 1 : 0, results, fullRunReason, env: options.runEnv };
     }
 
     for (const check of candidates) {
@@ -287,6 +331,11 @@ export class CheckRunner {
         this.reporter.checkFinished(result);
         continue;
       }
+      const unmet = await this.unmet(check, has, options.environment);
+      if (unmet !== undefined) {
+        results.push(this.report(unmet));
+        continue;
+      }
 
       this.reporter.checkStarted(check);
       const stored = check.ratchet ? this.adapters.ratchets.read(check.ratchet.id)?.value : undefined;
@@ -312,15 +361,15 @@ export class CheckRunner {
       }
       if (options.tighten) this.tighten(check, verdict);
       const durationMs = this.adapters.clock.monotonicMs() - started;
-      const result = resultOf(check, verdict, durationMs);
+      const result = this.withInputs(resultOf(check, verdict, durationMs, started - runStart));
       results.push(result);
       this.reporter.checkFinished(result);
     }
 
-    this.reporter.runFinished(results, this.adapters.clock.monotonicMs() - runStart, { fullRunReason });
+    this.reporter.runFinished(results, this.adapters.clock.monotonicMs() - runStart, summary);
 
     const failed = results.some((r) => !r.skipped && !r.verdict.ok && !r.meta.advisory);
-    return { exitCode: failed ? 1 : 0, results, fullRunReason };
+    return { exitCode: failed ? 1 : 0, results, fullRunReason, env: options.runEnv };
   }
 
   /**
@@ -410,13 +459,42 @@ export class CheckRunner {
   relevanceOf(id: string, options: ICheckRunnerOptions, env: ICheckRunnerEnv): 'run' | 'skip' {
     const check = this.roster.byId(id);
     if (!check) throw new RunnerUsageError(`unknown check id '${id}'${declaredInstead(this.roster, id)}`);
+    return this.relevance(options, env).of(check).run ? 'run' : 'skip';
+  }
+
+  /**
+   * Whether each check would run against the current change, and WHY — the derivation the
+   * run loop uses, read once for the whole roster.
+   *
+   * The reason is what a consumer that lays checks out across machines prints beside each
+   * one: a check that ran because the run was a full one and a check that ran because the
+   * change touched it look the same in a list of ids, and only one of them says anything
+   * about the change. One derivation, three callers — the run, `--relevance`, `--list
+   * --json` — so none of them can answer differently from the others.
+   */
+  relevance(
+    options: ICheckRunnerOptions,
+    env: ICheckRunnerEnv,
+  ): { readonly fullRunReason?: string; of(check: ICheck): { readonly run: boolean; readonly reason: string } } {
     const full = Boolean(options.all) || Boolean(env.all);
     const base = options.base ?? env.base;
     const changed = full ? undefined : this.adapters.vcs.changedFiles(base);
-    // The SAME derivation the run loop uses. Two copies of it would let a CI job skip
-    // an expensive setup for a check the run would then have insisted on running.
-    if (this.reasonToRunEverything(options, env, changed, base) !== undefined) return 'run';
-    return check.when(changed ?? []) ? 'run' : 'skip';
+    const fullRunReason = this.reasonToRunEverything(options, env, changed, base);
+    const files = changed ?? [];
+    return {
+      fullRunReason,
+      of: (check) => {
+        if (fullRunReason !== undefined) return { run: true, reason: `full run — ${fullRunReason}` };
+        if (check.when(files)) {
+          // Relevant to an EMPTY change means relevant to every change: say that, rather
+          // than claim the change touched it.
+          return files.length === 0
+            ? { run: true, reason: 'it runs on every change (relevant with no file changed)' }
+            : { run: true, reason: `the change touches it (${files.length} changed file(s))` };
+        }
+        return { run: false, reason: `none of ${files.length} changed file(s) is its subject` };
+      },
+    };
   }
 
   /** A check's own error is a failure, not a crash of the run — it becomes a
@@ -558,6 +636,7 @@ export class CheckRunner {
       denied: ReadonlySet<TCapability>;
       options: ICheckRunnerOptions;
       changed: readonly string[] | undefined;
+      has: (term: string) => Promise<boolean>;
     },
   ): Promise<readonly ICheckResult[]> {
     const slots = new Array<ICheckResult | undefined>(candidates.length);
@@ -575,13 +654,30 @@ export class CheckRunner {
     };
 
     let next = 0;
-    let live = 0;
-    let exclusiveHeld = false;
-    /** Yield until the predicate holds AND has claimed its slot. A lane parks here
-     * rather than spinning; the predicate is what makes the claim, so testing and
-     * claiming cannot be split by a scheduler tick. */
-    const until = async (ready: () => boolean): Promise<void> => {
-      while (!ready()) await new Promise((r) => setTimeout(r, 0));
+    const admission = new Admission(ctx.options.admission);
+    /**
+     * Lanes waiting for room, oldest first. Each entry claims and resumes its lane when its
+     * check now fits. Re-tried on every release rather than polled: a budget gives every
+     * candidate a lane, and a hundred lanes polling every tick is the engine competing with
+     * the checks it is measuring.
+     */
+    const waiting: (() => boolean)[] = [];
+    const until = (claim: () => boolean): Promise<void> =>
+      claim()
+        ? Promise.resolve()
+        : new Promise((resume) =>
+            waiting.push(() => {
+              if (!claim()) return false;
+              resume();
+              return true;
+            }),
+          );
+    // Oldest first, and a later check that fits passes an earlier one that does not: the
+    // candidate set is finite, so the earlier one is delayed, never starved.
+    const wake = (): void => {
+      for (let i = 0; i < waiting.length;)
+        if (waiting[i]()) waiting.splice(i, 1);
+        else i++;
     };
 
     const lane = async (): Promise<void> => {
@@ -590,31 +686,22 @@ export class CheckRunner {
         if (index >= candidates.length) return;
         const check = candidates[index];
 
-        const decided = this.decide(check, ctx);
+        const decided = this.decide(check, ctx) ?? (await this.unmet(check, ctx.has, ctx.options.environment));
         if (decided) {
           slots[index] = decided;
           flushReady();
           continue;
         }
 
-        // Isolation, declared by the check: an exclusive one waits for the machine to
-        // empty, and everything else waits for it. See `exclusive` on ICheck for what
-        // this costs and why assuming isolation instead is worse.
+        // Isolation, declared by the check, and room, estimated for it: an exclusive one
+        // waits for the machine to empty and everything else waits for it; under a budget
+        // a check waits until its estimate fits. See `exclusive` on ICheck and `Admission`.
         //
         // The test and the claim happen in ONE synchronous step. Awaiting a predicate
         // and then claiming is a race: two lanes both observe the machine free in the
         // same tick, and both proceed — which is how an exclusive check ends up with
         // company.
-        await until(() => {
-          if (check.exclusive) {
-            if (live > 0 || exclusiveHeld) return false;
-            exclusiveHeld = true;
-          } else {
-            if (exclusiveHeld) return false;
-          }
-          live++;
-          return true;
-        });
+        await until(() => admission.tryClaim(check));
 
         // Announced at the moment work begins, so a long check is visible while it
         // runs rather than only once the prefix ahead of it has drained.
@@ -625,8 +712,8 @@ export class CheckRunner {
         try {
           slots[index] = await this.runOne(check, ctx.options, ctx.changed);
         } finally {
-          live--;
-          if (check.exclusive) exclusiveHeld = false;
+          admission.release(check);
+          wake();
         }
         flushReady();
       }
@@ -668,6 +755,108 @@ export class CheckRunner {
     };
   }
 
+  /**
+   * The result, carrying the hash of the check's declared `inputs` when it has any.
+   *
+   * Taken AFTER the check ran, from the same tree, and only for an executed check: a skipped
+   * check reached no verdict for a hash to stand beside. An inputs declaration that cannot
+   * be hashed — a glob matching nothing — FAILS the check: its verdict would otherwise be
+   * offered for reuse under a hash that matches every tree.
+   */
+  private withInputs(result: ICheckResult): ICheckResult {
+    const inputs = result.meta.inputs;
+    if (inputs === undefined || inputs.length === 0) return result;
+    try {
+      return { ...result, inputsHash: inputsHashOf(inputs, this.adapters.vcs, this.adapters.files) };
+    } catch (err) {
+      return {
+        ...result,
+        skipped: undefined,
+        verdict: {
+          ok: false,
+          findings: [
+            ...result.verdict.findings,
+            {
+              severity: 'error',
+              message: `${result.meta.id}: ${err instanceof Error ? err.message : String(err)}`,
+              ruleId: attributionOf(result.meta),
+            },
+          ],
+        },
+      };
+    }
+  }
+
+  /**
+   * The environment's answer per term, asked at most once per run.
+   *
+   * Memoised as a PROMISE, so two lanes reaching the same term in the same tick share one
+   * probe rather than racing two. A probe that throws is an answer of "no": the check that
+   * needed it must not run as if it had it.
+   */
+  private answerer(environment: IEnvironment | undefined): (term: string) => Promise<boolean> {
+    const asked = new Map<string, Promise<boolean>>();
+    return (term) => {
+      let answer = asked.get(term);
+      if (answer === undefined) {
+        answer =
+          environment === undefined
+            ? Promise.resolve(false)
+            : (async () => {
+                try {
+                  return Boolean(await environment.has(term));
+                } catch {
+                  return false;
+                }
+              })();
+        asked.set(term, answer);
+      }
+      return answer;
+    };
+  }
+
+  /**
+   * The result of a check whose environment lacks a term it requires — or `undefined` when
+   * nothing is missing and it may run.
+   *
+   * Asked only here, after relevance, the skip list and the capability policy have let the
+   * check through: a probe can be the slowest thing in a run, and a check that would not
+   * have run must not pay for one. Outside the reference environment the check is skipped
+   * as `incapable:<terms>`; inside it the absence is a failure, because a reference
+   * environment that lacks what its checks need is a broken workflow, and a skip there is
+   * how a check needing a database used to go green without one.
+   */
+  private async unmet(
+    check: ICheck,
+    has: (term: string) => Promise<boolean>,
+    environment: IEnvironment | undefined,
+  ): Promise<ICheckResult | undefined> {
+    const requires = check.requires ?? [];
+    if (requires.length === 0) return undefined;
+    const answers = await Promise.all(requires.map((term) => has(term)));
+    const missing = requires.filter((_term, i) => !answers[i]);
+    if (missing.length === 0) return undefined;
+    if (environment?.reference) {
+      return {
+        meta: check,
+        durationMs: 0,
+        verdict: {
+          ok: false,
+          findings: [
+            {
+              severity: 'error',
+              message:
+                `${check.id} requires ${missing.join(', ')}, which this environment (${environment.name}) does not offer. ` +
+                'It is the reference environment, so a missing requirement is a failure, not a skip. It was not run.',
+              ruleId: attributionOf(check),
+            },
+          ],
+        },
+      };
+    }
+    return { meta: check, verdict: { ok: true, findings: [] }, durationMs: 0, skipped: incapable(missing.join(',')) };
+  }
+
   /** One check, start to verdict. Never called on a fix/tighten run — those are serial. */
   private async runOne(
     check: ICheck,
@@ -678,6 +867,8 @@ export class CheckRunner {
     const context = buildContext(check, this.adapters, changed ?? [], options.shard, stored, () => this.roster.all());
     const startedAt = this.adapters.clock.monotonicMs();
     const verdict = await this.execute(check, context);
-    return resultOf(check, verdict, this.adapters.clock.monotonicMs() - startedAt);
+    return this.withInputs(
+      resultOf(check, verdict, this.adapters.clock.monotonicMs() - startedAt, startedAt - this.runStart),
+    );
   }
 }

@@ -1,5 +1,6 @@
+import type { TIncapable } from '../environment/environment.model';
 import type { IVerdict } from '../finding/finding.model';
-import type { TCapability, TTier } from '../vocabulary/vocabulary.constant';
+import type { TCapability, TImportance, TTier } from '../vocabulary/vocabulary.constant';
 import type { IClock } from '../ports/clock/clock.port';
 import type { IFileSource } from '../ports/file-source/file-source.port';
 import type { IFileWriter } from '../ports/file-writer/file-writer.port';
@@ -69,6 +70,22 @@ export interface ICheckMeta {
    * document, never the correctness of code or a schema. */
   readonly advisory?: boolean;
   /**
+   * How much the check matters — see `IMPORTANCES`. `advisory` above is DERIVED from it by
+   * every factory, so blocking keeps one decider; a check declaring both in disagreement is
+   * refused at registration. Absent: `standard` (or `advisory`, for a check that declared
+   * only the older boolean). Read it through `importanceOf`.
+   */
+  readonly importance?: TImportance;
+  /**
+   * The files whose content IS the check's subject, as globs over the tracked tree — for a
+   * check whose verdict depends on the whole of a set rather than on a diff (a coverage
+   * floor over a suite's report). The run reports a hash of their content (`inputsHash`), so
+   * a consumer may reuse a verdict on ANY tree where the hash matches. A glob matching no
+   * tracked file is refused when the hash is taken: a hash over nothing would match every
+   * tree.
+   */
+  readonly inputs?: readonly string[];
+  /**
    * This check must run ALONE — nothing else in flight.
    *
    * Concurrency makes a promise on a check's behalf: that it is isolated. Most are —
@@ -88,6 +105,18 @@ export interface ICheckMeta {
   readonly exclusive?: boolean;
   /** One line telling a human how to fix a failure. */
   readonly hint?: string;
+  /**
+   * What the check needs from the environment it runs in — terms of the vocabulary the
+   * consumer's `environment` declares (`postgres`, `browser`, …). EXECUTED: before the check
+   * runs, the environment is asked for each term; one it lacks makes the check
+   * `incapable:<term>` on a developer's machine and a failure in the reference environment.
+   *
+   * It replaces `needs`, which the engine carried and nothing read, so a check needing a
+   * database that was not there skipped itself and reported green. A requirement is also
+   * where the check is PLACED: a consumer that spreads checks over machines reads it to put
+   * each one where its terms are offered, instead of keeping that table by hand.
+   */
+  readonly requires?: readonly string[];
   /**
    * Give up on this check after this many seconds and fail it, rather than letting the
    * run hang.
@@ -200,6 +229,11 @@ export interface IFixable {
   fix(ctx: ICheckContext): IFixOutcome | Promise<IFixOutcome>;
 }
 
+/** A check's importance, with the older `advisory` boolean read as what it meant. */
+export function importanceOf(meta: Pick<ICheckMeta, 'importance' | 'advisory'>): TImportance {
+  return meta.importance ?? (meta.advisory ? 'advisory' : 'standard');
+}
+
 /** Whether a check offers autofix. */
 export function isFixable(check: ICheck): check is ICheck & IFixable {
   return typeof (check as Partial<IFixable>).fix === 'function';
@@ -211,7 +245,23 @@ export interface ICheckResult {
   readonly meta: ICheckMeta;
   readonly verdict: IVerdict;
   readonly durationMs: number;
-  /** Set when the check was selected but skipped (by request, or not relevant) — or ran
-   * and could not look (`cannot-tell`: its verdict says why, in `verdict.skipped`). */
-  readonly skipped?: 'not-relevant' | 'by-request' | 'cannot-tell';
+  /** Set when the check was selected but skipped (by request, or not relevant), when its
+   * environment lacks a term it requires outside the reference environment
+   * (`incapable:<term>`) — or when it ran and could not look (`cannot-tell`: its verdict
+   * says why, in `verdict.skipped`). */
+  readonly skipped?: 'not-relevant' | 'by-request' | 'cannot-tell' | TIncapable;
+  /** The content hash of the check's declared `inputs`, when it declares any. */
+  readonly inputsHash?: string;
+  /**
+   * When the check started, in ms from the start of the run — with `durationMs`, what lets a
+   * reader see which checks overlapped. Absent on a check that never started.
+   */
+  readonly startMs?: number;
+  /** The largest resident memory its process tree held at once, in MiB; `null` when the
+   * check ran no measured subprocess or the platform has no `/proc`. */
+  readonly peakRssMb?: number | null;
+  /** CPU time its process tree spent, in ms; `null` as for `peakRssMb`. */
+  readonly cpuMs?: number | null;
+  /** The signal that ended its subprocess, when one did — an out-of-memory kill is SIGKILL. */
+  readonly signal?: string | null;
 }

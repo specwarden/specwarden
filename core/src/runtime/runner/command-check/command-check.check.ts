@@ -10,6 +10,7 @@ import {
   type ICheckContext,
   type IVerdict,
   type TCapability,
+  type TImportance,
   type TTier,
   type TZone,
 } from '../../../domain';
@@ -57,6 +58,10 @@ export interface ICommandCheckOptions {
    * means always relevant. */
   readonly when?: TWhen;
   readonly advisory?: boolean;
+  /** How much the check matters; `advisory` is derived from it. See ICheck. */
+  readonly importance?: TImportance;
+  /** Globs of the files that are the command's whole subject. See ICheck. */
+  readonly inputs?: readonly string[];
   /** Run this command alone under `--jobs` — see `exclusive` on ICheck. */
   readonly exclusive?: boolean;
   readonly hint?: string;
@@ -74,12 +79,9 @@ export interface ICommandCheckOptions {
    * a declaration nothing reads is a promise nobody keeps.
    */
   readonly timeoutSec?: number;
-  /**
-   * External services the command needs — a database, a cache. The engine does not
-   * start them; it carries the declaration so a CI-coverage check can place the check
-   * in a job that offers what it needs, and so the report can say why one was skipped.
-   */
-  readonly needs?: readonly string[];
+  /** What the command needs from its environment — see `requires` on ICheck. The engine
+   * starts nothing; it asks the configured environment before spawning. */
+  readonly requires?: readonly string[];
   /** The zone the check is declared in — a wrapped repository command is `consumer`. */
   readonly zone?: TZone;
 
@@ -139,7 +141,6 @@ const SPEC_OPTIONS = {
   shell: { kind: 'object' },
   env: { kind: 'object' },
   shardable: { kind: 'boolean' },
-  needs: { kind: 'array' },
   paths: { kind: 'array' },
   cwd: { kind: 'string' },
   expect: { kind: ['regexp', 'array'] },
@@ -171,12 +172,16 @@ export class CommandCheck implements ICheck {
   readonly capabilities: readonly TCapability[];
   readonly contractVersion = CHECK_CONTRACT_VERSION;
   readonly advisory: boolean;
+  readonly importance?: TImportance;
+  readonly inputs?: readonly string[];
   readonly exclusive?: boolean;
+  /** Whether the command accepts `--shard=i/N` — readable so a consumer laying checks out
+   * across machines knows which ones it may split. */
+  readonly shardable: boolean;
   readonly hint?: string;
   readonly rule?: ICheckRule;
   readonly timeoutSec?: number;
-  /** Services the command needs; carried for CI placement, never started here. */
-  readonly needs?: readonly string[];
+  readonly requires?: readonly string[];
   /**
    * The command line, readable from outside. A manifest consumer — the CI-coverage
    * audit, a test asserting that a check sweeps by path — needs to know WHAT a wrapped
@@ -210,9 +215,12 @@ export class CommandCheck implements ICheck {
     this.title = spec.title ?? rule?.statement ?? this.id;
     this.tier = spec.tier ?? 'fast';
     this.zone = spec.zone ?? 'consumer';
-    this.advisory = Boolean(spec.advisory);
+    this.advisory = spec.advisory ?? spec.importance === 'advisory';
+    this.importance = spec.importance;
+    this.inputs = spec.inputs;
+    this.shardable = Boolean(spec.shardable);
     this.exclusive = spec.exclusive;
-    this.needs = spec.needs;
+    this.requires = spec.requires;
     this.hint = spec.hint;
     this.rule = rule;
     // BOTH: the option kills the child, and the check-level deadline ends the WAIT.
@@ -307,24 +315,45 @@ export class CommandCheck implements ICheck {
     // match the words between the escapes.
     const output = stripAnsi(`${result.stdout}${result.stderr}`).trim();
     const findings = output === '' ? [] : [{ severity: 'info' as const, message: output, ruleId: attributionOf(this) }];
+    const usage =
+      result.usage === undefined && result.signal === undefined
+        ? {}
+        : {
+            usage: {
+              peakRssMb: result.usage?.peakRssMb ?? null,
+              cpuMs: result.usage?.cpuMs ?? null,
+              signal: result.signal ?? null,
+            },
+          };
 
     if (result.status === 0) {
       // A zero exit says the command did not fail. Whether it DID anything is a
       // separate question, and one the command cannot be trusted to answer alone.
       const doubts = this.doubtsAbout(output);
-      if (doubts.length === 0) return { ok: true, findings };
-      return { ok: false, findings: [...findings, ...doubts] };
+      if (doubts.length === 0) return { ok: true, findings, ...usage };
+      return { ok: false, findings: [...findings, ...doubts], ...usage };
     }
+    // A KILL is named: SIGKILL is what the kernel's out-of-memory killer sends, and a red that
+    // says only "by signal" sends the reader to the check's code instead of to the machine.
+    const ended =
+      result.status !== null
+        ? `exited ${result.status}`
+        : result.signal === 'SIGKILL'
+          ? 'was killed by SIGKILL — on Linux most often the out-of-memory killer; compare its peak memory with the machine'
+          : result.signal
+            ? `was ended by ${result.signal}`
+            : 'exited by signal';
     return {
       ok: false,
       findings: [
         ...findings,
         {
           severity: this.advisory ? ('warning' as const) : ('error' as const),
-          message: `${this.id} exited ${result.status ?? 'by signal'} — ${cmd}`,
+          message: `${this.id} ${ended} — ${cmd}`,
           ruleId: attributionOf(this),
         },
       ],
+      ...usage,
     };
   }
 

@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 
 import type { IProcessOptions, IProcessResult, IProcessRunner } from '../../domain';
+import { ProcessTreeSampler } from './process-tree-sampler/process-tree-sampler.util';
 
 /**
  * The real subprocess adapter. Synchronous (matching a plain script guard and the
@@ -15,7 +16,11 @@ export class ChildProcessRunner implements IProcessRunner {
    *   `src/` ran there, while its `paths` were verified against the root, so a command
    *   pointed at `tests/` checked the one path and ran against another.
    */
-  constructor(private readonly cwd?: string) {}
+  constructor(
+    private readonly cwd?: string,
+    /** Where process information is read from — `/proc`, or a fixture under test. */
+    private readonly proc = '/proc',
+  ) {}
 
   run(command: string, args: readonly string[], options: IProcessOptions = {}): IProcessResult {
     const result = spawnSync(command, [...args], {
@@ -32,6 +37,7 @@ export class ChildProcessRunner implements IProcessRunner {
     });
     return {
       status: result.status,
+      signal: result.signal ?? null,
       stdout: result.stdout ?? '',
       stderr: result.stderr ?? '',
       // `spawnSync` reports a failure to START here rather than through the status,
@@ -48,6 +54,10 @@ export class ChildProcessRunner implements IProcessRunner {
    * Same contract as `run`, including the distinction between a process that failed
    * to START and one that ran and failed — here the 'error' event carries the first
    * and 'close' the second.
+   *
+   * It also MEASURES: the child is held here, so its whole process tree is sampled while it
+   * runs (`ProcessTreeSampler`) and the result carries what it used and the signal that
+   * ended it. The synchronous twin cannot — it blocks the thread a sampler would need.
    */
   runAsync(command: string, args: readonly string[], options: IProcessOptions = {}): Promise<IProcessResult> {
     return new Promise((resolve) => {
@@ -75,14 +85,17 @@ export class ChildProcessRunner implements IProcessRunner {
       child.stdin?.end(options.input);
 
       const timer = options.timeoutSec ? setTimeout(() => child.kill(), options.timeoutSec * 1000) : undefined;
+      const sampler = child.pid === undefined ? undefined : new ProcessTreeSampler(child.pid, this.proc).start();
 
       child.on('error', (err) => {
         if (timer) clearTimeout(timer);
+        sampler?.stop();
         finish({ status: null, stdout, stderr, spawnError: err.message });
       });
-      child.on('close', (status) => {
+      child.on('close', (status, signal) => {
         if (timer) clearTimeout(timer);
-        finish({ status, stdout, stderr });
+        const usage = sampler?.stop();
+        finish({ status, signal: signal ?? null, stdout, stderr, ...(usage === undefined ? {} : { usage }) });
       });
     });
   }

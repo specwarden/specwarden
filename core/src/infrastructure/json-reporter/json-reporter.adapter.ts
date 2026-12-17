@@ -1,4 +1,4 @@
-import type { ICheckMeta, ICheckResult, IReporter, IRunSummary } from '../../domain';
+import { importanceOf, type ICheckMeta, type ICheckResult, type IReporter, type IRunSummary } from '../../domain';
 import { OUTPUT_VERSION } from '../../contracts/version/version.constant';
 import { type TWriteSink, stdoutSink } from '../reporter-sink/reporter-sink.model';
 
@@ -27,14 +27,25 @@ export class JsonReporter implements IReporter {
       id: r.meta.id,
       tier: r.meta.tier,
       advisory: Boolean(r.meta.advisory),
+      importance: importanceOf(r.meta),
+      requires: r.meta.requires ?? [],
+      ...(r.inputsHash === undefined ? {} : { inputsHash: r.inputsHash }),
       skipped: r.skipped ?? null,
       ok: r.verdict.ok,
+      ...(r.startMs === undefined ? {} : { startMs: r.startMs }),
       durationMs: r.durationMs,
+      // What it used — present for every executed check, null when it was not measured.
+      ...(r.startMs === undefined
+        ? {}
+        : { peakRssMb: r.peakRssMb ?? null, cpuMs: r.cpuMs ?? null, signal: r.signal ?? null }),
       findings: r.verdict.findings,
     }));
     // The reason a run was not filtered travels WITH it: a dashboard reading this could
     // not tell a filtered run from a fail-safe one, which the terminal says in a line.
     const reason = run.fullRunReason === undefined ? {} : { fullRunReason: run.fullRunReason };
-    this.write(`${JSON.stringify({ version: OUTPUT_VERSION, totalMs, ...reason, results: rows }, null, 2)}\n`);
+    // Where the verdicts were reached, so a reader compares a verdict only with one reached
+    // somewhere like it.
+    const env = run.env === undefined ? {} : { env: run.env };
+    this.write(`${JSON.stringify({ version: OUTPUT_VERSION, totalMs, ...env, ...reason, results: rows }, null, 2)}\n`);
   }
 }

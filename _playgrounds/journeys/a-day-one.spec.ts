@@ -557,14 +557,20 @@ describe('8. the edges of the CLI', () => {
     expect(migrate.stdout).toContain('config is at version 1, the current version — nothing to migrate.');
     const parsed = JSON.parse(json.stdout) as { results: Record<string, unknown>[] };
     // `--all` is a full run, and the document says why.
-    expect(Object.keys(parsed).sort()).toEqual(['fullRunReason', 'results', 'totalMs', 'version']);
+    expect(Object.keys(parsed).sort()).toEqual(['env', 'fullRunReason', 'results', 'totalMs', 'version']);
     expect(Object.keys(parsed.results[0]).sort()).toEqual([
       'advisory',
+      'cpuMs',
       'durationMs',
       'findings',
       'id',
+      'importance',
       'ok',
+      'peakRssMb',
+      'requires',
+      'signal',
       'skipped',
+      'startMs',
       'tier',
     ]);
     expect(parsed.results[0].findings).toEqual([
@@ -585,7 +591,7 @@ describe('8. the edges of the CLI', () => {
   it('`check --list --json` prints the roster as one versioned JSON document', () => {
     const [r] = scene({}, ['check', '--list', '--json']);
     const doc = JSON.parse(r.stdout) as { version: number; checks: unknown[] };
-    expect([doc.version, Array.isArray(doc.checks)]).toEqual([1, true]);
+    expect([doc.version, Array.isArray(doc.checks)]).toEqual([2, true]);
   });
 
   describe('SPECWARDEN_SKIP', () => {

@@ -68,4 +68,13 @@ export interface IVerdict {
    * not ok: a check that found a defect did look.
    */
   readonly skipped?: string;
+  /**
+   * What the check's subprocess used and how it ended, when it ran one the engine measured.
+   * Set by the command check from its process result; the runner moves it onto the result.
+   */
+  readonly usage?: {
+    readonly peakRssMb: number | null;
+    readonly cpuMs: number | null;
+    readonly signal: string | null;
+  };
 }

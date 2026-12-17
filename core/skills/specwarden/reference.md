@@ -96,6 +96,52 @@ installed, a pathspec that leaves the git repository. Let it throw, and the run 
 on this check. A `catch` that returns `[]` brings back the bug the throw replaced: a check
 that examined nothing reports green.
 
+### What a check needs, what it reads, how much it matters
+
+Three declarations, on any factory:
+
+- **`requires: ['postgres', 'docker']`**: what the check needs from the machine. The
+  terms come from a closed vocabulary the config declares through `environment`, which
+  also answers whether this machine offers each one:
+
+  ```js
+  export default {
+    environment: {
+      vocabulary: ['postgres', 'docker', 'linux'],
+      name: process.env.CI ? 'ci' : 'laptop',
+      reference: Boolean(process.env.CI), // whose verdict counts
+      has: (term) => probes[term](), // asked lazily, once per term per run
+      fingerprint: () => ({ image: process.env.ImageOS ?? null }),
+    },
+  };
+  ```
+
+  - A term outside the vocabulary, or any `requires` without an `environment`, is
+    refused when the check loads.
+  - Where a term is missing, the check is not run. In the reference environment that is
+    a failure; elsewhere it is skipped as `incapable:<terms>`, and the terminal says
+    `⊘ <id> — skipped, this machine lacks <terms>`.
+  - A laptop without Docker is not a red. A CI image that lost Docker is.
+  - The older `needs` option is refused, not carried. The engine never read it, so a
+    check that needed an absent database used to pass.
+
+- **`importance: 'critical' | 'standard' | 'advisory'`**: how much a red matters. It is
+  `standard` when absent.
+  - `advisory` is derived from it: an advisory check reports and never fails the run.
+  - A check declaring `advisory` that disagrees with its `importance` is refused.
+  - The engine itself acts only on `advisory`. A consumer deciding how often to re-run a
+    check reads this one field instead of keeping its own list.
+- **`inputs: ['src/**', 'package.json']`**: what the verdict is a function of. Each
+  executed result then carries `inputsHash`, a hash over the matched paths and their
+  contents.
+  - A consumer that has already seen the same hash pass, in the same environment, can
+    skip the check.
+  - A glob that matches nothing fails the check. An empty input set would hash the same
+    forever.
+
+`exclusive: true` says the check cannot share the machine: under `--jobs` it waits for
+the machine to empty, and everything else waits for it.
+
 Scaffold one with its test:
 
 ```bash
@@ -207,7 +253,9 @@ specwarden check --tier fast          # one tier
 specwarden check doc-paths            # one check, for a CI job — the same as --id doc-paths
 specwarden check --all                # ignore relevance
 specwarden check --list               # the manifest, in run order
+specwarden check --list --json        # each check's tier, importance, requires, inputs, and whether this diff touches it
 specwarden check --jobs 4             # overlap; a check that cannot share declares exclusive
+specwarden check --json-out run.json  # the terminal report AND the run document, in one run
 specwarden check --fix                # repair what is derivable, then re-run
 specwarden doctor                     # what is declared, without running any of it
 specwarden doctor --json              # the same, as one document for a script; `version` names its shape
@@ -254,6 +302,27 @@ Without `SPECWARDEN_SHELL`, a command runs under `bash` — on Windows the Git b
   `check --relevance --id <id>` deciding whether that setup is needed at all. A job for a
   tier that holds no check is refused, exit 2 — a green job over nothing is the one this
   product exists against — so a tier's job arrives with its first check.
+- **Every executed check reports what it used.** Its JSON row carries:
+  - `startMs`, measured from the run's start;
+  - `peakRssMb`, the peak memory of its process tree, summed over the live processes at
+    each 250 ms sample;
+  - `cpuMs`, user plus system time, including what the tree reaped;
+  - `signal`, the signal that ended it.
+
+  The measurements come from `/proc`, so they are `null` on Windows, on macOS and for a
+  check that spawned nothing; zero would be a claim. A command ended by `SIGKILL` is
+  reported as the likely out-of-memory kill, not as an ordinary red.
+
+- **Admit by budget, not by count:** `--memory-budget-mb 6500 --cpu-budget 2 --estimates
+estimates.json`, where the file maps each id to `{ "memoryMb": n, "cores": n }`.
+  - A check starts only while the running checks' estimates plus its own fit every
+    budget.
+  - A check the file does not name, or one larger than a budget by itself, runs alone. An
+    unmeasured suite packed on a guess turns a missing number into an out-of-memory kill.
+  - A later check that fits does not wait behind an earlier one that does not.
+  - Without `--jobs` the budget is the only bound.
+  - The engine knows no machine sizes and no prices. The consumer derives the estimates
+    from earlier runs' `peakRssMb` and `cpuMs`, and decides the budgets.
 - **`--shard i/N` is not a split of the roster.** It is forwarded to a check that shards
   its own work — a `commandCheck` declared `shardable: true` gets `--shard=i/N` appended. Splitting the roster as well would halve that check's
   input twice.

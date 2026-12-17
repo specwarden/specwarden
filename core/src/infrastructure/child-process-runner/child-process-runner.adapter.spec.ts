@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -242,5 +242,31 @@ describe('ChildProcessRunner.runAsync', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('ChildProcessRunner.runAsync — what the process tree used', () => {
+  const linux = existsSync('/proc/self/stat');
+  const node = JSON.stringify(process.execPath);
+
+  it.runIf(linux)('measures the peak memory and CPU of the whole tree, grandchildren included', async () => {
+    // The shell starts node, which holds ~200 MB for a second: the shell's own few MB are
+    // not what a check is charged for — the tree's are.
+    const hold = `const b = Buffer.alloc(200 * 1024 * 1024, 1); let x = 0; const end = Date.now() + 1000; while (Date.now() < end) x += b[x % b.length]; console.log(x > 0)`;
+    const r = await new ChildProcessRunner().runAsync('sh', ['-c', `${node} -e ${JSON.stringify(hold)}`]);
+    expect(r.status).toBe(0);
+    expect(r.usage?.peakRssMb).toBeGreaterThan(180);
+    expect(r.usage?.cpuMs).toBeGreaterThan(500);
+    expect(r.signal).toBeNull();
+  });
+
+  it.runIf(linux)('returns the signal that ended the child — an out-of-memory kill is SIGKILL', async () => {
+    const r = await new ChildProcessRunner().runAsync('sh', ['-c', 'kill -9 $$']);
+    expect([r.status, r.signal]).toEqual([null, 'SIGKILL']);
+  });
+
+  it.runIf(!linux)('reports null, not zero, where there is no /proc to ask', async () => {
+    const r = await new ChildProcessRunner().runAsync(process.execPath, ['-e', 'console.log(1)']);
+    expect(r.usage).toEqual({ peakRssMb: null, cpuMs: null });
   });
 });

@@ -303,7 +303,7 @@ describe('2. relevance — a commit touching src/a.ts', () => {
     const doc = json(diff, ['check'], { SPECWARDEN_BASE: 'no-such-ref' }) as unknown as { fullRunReason?: string };
     expect(ran(doc as never)).toEqual(ROSTER);
     expect(doc.fullRunReason).toMatch(/could not be read/);
-    expect(Object.keys(json(diff, ['check'])).sort()).toEqual(['results', 'totalMs', 'version']);
+    expect(Object.keys(json(diff, ['check'])).sort()).toEqual(['env', 'results', 'totalMs', 'version']);
   });
 });
 
@@ -347,9 +347,31 @@ describe('3. reporters', () => {
     expect(r).toMatchObject({ status: 0, stderr: '' });
     const doc = parse(r);
     // `--all` is a full run, and the document says why — as the terminal does.
-    expect(Object.keys(doc).sort()).toEqual(['fullRunReason', 'results', 'totalMs', 'version']);
-    expect(doc.version).toBe(1);
-    const keys = ['advisory', 'durationMs', 'findings', 'id', 'ok', 'skipped', 'tier'];
+    expect(Object.keys(doc).sort()).toEqual(['env', 'fullRunReason', 'results', 'totalMs', 'version']);
+    expect(doc.version).toBe(2);
+    // Where the verdicts were reached: with no environment configured, an unnamed laptop —
+    // the platform and the engine are stated either way.
+    expect((doc as unknown as { env: Record<string, unknown> }).env).toMatchObject({
+      name: null,
+      reference: false,
+      os: process.platform,
+      engine: expect.stringMatching(/^\d+\.\d+\.\d+/),
+    });
+    const keys = [
+      'advisory',
+      'cpuMs',
+      'durationMs',
+      'findings',
+      'id',
+      'importance',
+      'ok',
+      'peakRssMb',
+      'requires',
+      'signal',
+      'skipped',
+      'startMs',
+      'tier',
+    ];
     for (const row of doc.results) expect(Object.keys(row).sort()).toEqual(keys);
     expect(ids(doc)).toEqual(ROSTER);
     const todo = doc.results.find((x) => x.id === 'no-todo')?.findings.find((f) => f.severity === 'error');
@@ -480,9 +502,19 @@ describe('5. selection', () => {
       version: number;
       checks: { id: string }[];
     };
-    expect(listing.version).toBe(1);
+    expect(listing.version).toBe(2);
     expect(listing.checks.map((row) => row.id)).toEqual(ROSTER);
-    expect(Object.keys(listing.checks[0]).sort()).toEqual(['advisory', 'exclusive', 'id', 'tier', 'title']);
+    expect(Object.keys(listing.checks[0]).sort()).toEqual([
+      'advisory',
+      'exclusive',
+      'id',
+      'importance',
+      'relevance',
+      'requires',
+      'shardable',
+      'tier',
+      'title',
+    ]);
     const lax = cli(green, ['check', '--list', '--shard', '3/2', '--reporter', 'bogus']);
     expect([lax.status, firstColumn(lax.stdout)]).toEqual([0, ROSTER]);
   });
