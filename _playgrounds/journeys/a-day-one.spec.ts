@@ -591,7 +591,7 @@ describe('8. the edges of the CLI', () => {
   it('`check --list --json` prints the roster as one versioned JSON document', () => {
     const [r] = scene({}, ['check', '--list', '--json']);
     const doc = JSON.parse(r.stdout) as { version: number; checks: unknown[] };
-    expect([doc.version, Array.isArray(doc.checks)]).toEqual([1, true]);
+    expect([doc.version, Array.isArray(doc.checks)]).toEqual([2, true]);
   });
 
   describe('SPECWARDEN_SKIP', () => {

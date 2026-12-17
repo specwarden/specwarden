@@ -72,6 +72,20 @@ source names no consumer literal and never imports the consumer zone.
     so what the disk reads through one — `**/*` one level into a pnpm dependency, as Node
     24.21 does — the map cannot hold.
 
+13. **A missing requirement is never greener than a failure where the verdict counts.** In
+    the reference environment an unmet `requires` fails the check; only elsewhere is it
+    skipped, as `incapable:<terms>`. `needs` is refused at load: the engine carried it,
+    and nothing ever read it.
+
+14. **A measurement the platform cannot take is `null`, never `0`.** Usage comes from `/proc`
+    by polling the process tree, not from each process's own high-water mark. The
+    high-water marks would count memory that never coexisted, which a recycling test
+    runner multiplies.
+
+15. **Admission never guesses and never deadlocks.** An unestimated check, or one larger
+    than a budget, runs alone; an empty machine admits anything. The engine takes every
+    number (budgets, estimates) from the consumer, and holds no default for one.
+
 ## Changing the engine
 
 - **The public surface is `core/src/index.ts`.** A consumer imports from the package

@@ -64,6 +64,17 @@ as its `id` (`doc-owner`); a file exporting several names each one. `tier` is `f
 `title` is the rule's statement, and `rule: 'a document names its owner'` — a string — is
 that statement, owned by the file that declares it. A written value always wins.
 
+Say what the check needs and how much it matters, rather than coding around it:
+
+- `requires: ['postgres']` uses terms from the config's `environment` vocabulary. Where a
+  term is missing, the engine skips the check on a laptop and fails it in the reference
+  environment.
+- `importance: 'critical' | 'standard' | 'advisory'` replaces the bare `advisory`
+  boolean.
+- `inputs: [globs]` is what the verdict depends on, so a consumer can recognise a check
+  it already saw pass.
+- `exclusive: true` marks a check that cannot share the machine.
+
 Every factory checks its options when the file loads: a missing required option, a
 misspelled one, a wrong type are each an exit 2 naming the file and the option — never a
 crash mid-run, and never an option dropped in silence.
@@ -188,6 +199,8 @@ specwarden check --tier fast
 specwarden check <id>             # one check, as --id <id>
 specwarden check --all            # ignore relevance
 specwarden check --fix            # let a fixable check repair itself
+specwarden check --json-out run.json   # also write the run document: per check startMs, peakRssMb, cpuMs, signal
+specwarden check --memory-budget-mb 6500 --estimates estimates.json   # admit by estimated memory, not by count
 specwarden doctor                 # what is declared, without running any of it
 specwarden new <id>               # scaffold a check and its test
 ```
@@ -204,4 +217,7 @@ the file. In CI, pass
 - lower a ratchet or a coverage threshold to turn a run green;
 - add a check to a CI workflow as a step of its own instead of to `checks/` — two lists drift, and the one that
   runs is not the one that was reviewed;
-- give a check a `fix` where the correct content is a judgement rather than derivable.
+- give a check a `fix` where the correct content is a judgement rather than derivable;
+- probe for a missing database or binary inside the body and return green when it is
+  absent: declare `requires` instead, so the reference environment turns that absence
+  red.

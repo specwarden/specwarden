@@ -15,7 +15,7 @@ describe('--json-out', () => {
     expect(await s.run({ jsonOut: path })).toBe(1);
     expect(s.out()).toContain('▶ a — a title');
     const doc = JSON.parse(readFileSync(path, 'utf8'));
-    expect(doc.version).toBe(1);
+    expect(doc.version).toBe(2);
     expect(doc.results.map((r: { id: string; ok: boolean }) => [r.id, r.ok])).toEqual([
       ['a', true],
       ['b', false],

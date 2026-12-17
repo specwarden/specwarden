@@ -348,7 +348,7 @@ describe('3. reporters', () => {
     const doc = parse(r);
     // `--all` is a full run, and the document says why — as the terminal does.
     expect(Object.keys(doc).sort()).toEqual(['env', 'fullRunReason', 'results', 'totalMs', 'version']);
-    expect(doc.version).toBe(1);
+    expect(doc.version).toBe(2);
     // Where the verdicts were reached: with no environment configured, an unnamed laptop —
     // the platform and the engine are stated either way.
     expect((doc as unknown as { env: Record<string, unknown> }).env).toMatchObject({
@@ -502,7 +502,7 @@ describe('5. selection', () => {
       version: number;
       checks: { id: string }[];
     };
-    expect(listing.version).toBe(1);
+    expect(listing.version).toBe(2);
     expect(listing.checks.map((row) => row.id)).toEqual(ROSTER);
     expect(Object.keys(listing.checks[0]).sort()).toEqual([
       'advisory',

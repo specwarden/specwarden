@@ -165,11 +165,11 @@ pnpm gate
 
 ## Harvest
 
-| Fact                                                              | Goes to                                             |
-| ----------------------------------------------------------------- | --------------------------------------------------- |
-| `requires`, the vocabulary, the environment provider, `incapable` | `core/GUIDE.md`; docblocks of `ICheckMeta.requires` |
-| why `needs` is refused rather than carried                        | the Phase 1 changeset; `commandCheck` docblock      |
-| `importance` and the derived `advisory`                           | `core/GUIDE.md`; `ICheckMeta.importance` docblock   |
-| how usage is measured, and why polling the tree                   | docblock of the process adapter                     |
-| the admission rule, and why an unestimated check runs alone       | docblock of the scheduler; `core/GUIDE.md`          |
-| each consumer-visible phase                                       | its changeset                                       |
+| Fact                                                              | Goes to                                                                |
+| ----------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `requires`, the vocabulary, the environment provider, `incapable` | `core/GUIDE.md`; docblocks of `ICheckMeta.requires`                    |
+| why `needs` is refused rather than carried                        | the Phase 1 changeset; the `needs` refusal in `check-options.util.ts`  |
+| `importance` and the derived `advisory`                           | `core/GUIDE.md`; `ICheckMeta.importance` docblock                      |
+| how usage is measured, and why polling the tree                   | docblock of `ProcessTreeSampler`; `core/SKILL.md` invariant 14         |
+| the admission rule, and why an unestimated check runs alone       | docblock of `Admission`; `core/GUIDE.md`; `core/SKILL.md` invariant 15 |
+| each consumer-visible phase                                       | its changeset                                                          |

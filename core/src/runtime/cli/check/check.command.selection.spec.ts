@@ -98,7 +98,7 @@ describe('--list', () => {
     expect(await s.run({ list: true, json: true })).toBe(0);
     const always = { run: true, reason: 'it runs on every change (relevant with no file changed)' };
     expect(JSON.parse(s.out())).toEqual({
-      version: 1,
+      version: 2,
       checks: [
         {
           id: 'a',
