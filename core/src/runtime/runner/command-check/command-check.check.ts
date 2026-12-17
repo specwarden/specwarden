@@ -175,6 +175,9 @@ export class CommandCheck implements ICheck {
   readonly importance?: TImportance;
   readonly inputs?: readonly string[];
   readonly exclusive?: boolean;
+  /** Whether the command accepts `--shard=i/N` — readable so a consumer laying checks out
+   * across machines knows which ones it may split. */
+  readonly shardable: boolean;
   readonly hint?: string;
   readonly rule?: ICheckRule;
   readonly timeoutSec?: number;
@@ -215,6 +218,7 @@ export class CommandCheck implements ICheck {
     this.advisory = spec.advisory ?? spec.importance === 'advisory';
     this.importance = spec.importance;
     this.inputs = spec.inputs;
+    this.shardable = Boolean(spec.shardable);
     this.exclusive = spec.exclusive;
     this.requires = spec.requires;
     this.hint = spec.hint;

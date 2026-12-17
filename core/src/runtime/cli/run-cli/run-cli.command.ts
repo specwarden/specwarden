@@ -81,7 +81,7 @@ export const USAGE =
   '  every day\n' +
   '    check  [<id>...] [--tier <name>] [--id <id>] [--base <ref>] [--shard i/N] [--jobs N]\n' +
   '           [--all] [--if-relevant] [--relevance] [--list] [--fix] [--tighten]\n' +
-  '           [--reporter tty|json|github] [--json] [--show-skipped]\n' +
+  '           [--reporter tty|json|github] [--json] [--json-out <path>] [--show-skipped]\n' +
   '    new    <check-id> [--family <folder>]   scaffold a check and its test\n' +
   '    doctor [--json]                  the roster, capabilities, ownership, rule coverage\n\n' +
   '  occasionally\n' +

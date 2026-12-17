@@ -194,6 +194,7 @@ describe('what the grammar does not know', () => {
       '--template',
       '--family',
       '--reporter',
+      '--json-out',
       '--all',
       '--list',
       '--json',

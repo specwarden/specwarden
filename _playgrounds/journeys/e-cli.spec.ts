@@ -490,7 +490,17 @@ describe('5. selection', () => {
     };
     expect(listing.version).toBe(1);
     expect(listing.checks.map((row) => row.id)).toEqual(ROSTER);
-    expect(Object.keys(listing.checks[0]).sort()).toEqual(['advisory', 'exclusive', 'id', 'tier', 'title']);
+    expect(Object.keys(listing.checks[0]).sort()).toEqual([
+      'advisory',
+      'exclusive',
+      'id',
+      'importance',
+      'relevance',
+      'requires',
+      'shardable',
+      'tier',
+      'title',
+    ]);
     const lax = cli(green, ['check', '--list', '--shard', '3/2', '--reporter', 'bogus']);
     expect([lax.status, firstColumn(lax.stdout)]).toEqual([0, ROSTER]);
   });

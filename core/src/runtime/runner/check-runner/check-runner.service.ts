@@ -433,13 +433,42 @@ export class CheckRunner {
   relevanceOf(id: string, options: ICheckRunnerOptions, env: ICheckRunnerEnv): 'run' | 'skip' {
     const check = this.roster.byId(id);
     if (!check) throw new RunnerUsageError(`unknown check id '${id}'${declaredInstead(this.roster, id)}`);
+    return this.relevance(options, env).of(check).run ? 'run' : 'skip';
+  }
+
+  /**
+   * Whether each check would run against the current change, and WHY — the derivation the
+   * run loop uses, read once for the whole roster.
+   *
+   * The reason is what a consumer that lays checks out across machines prints beside each
+   * one: a check that ran because the run was a full one and a check that ran because the
+   * change touched it look the same in a list of ids, and only one of them says anything
+   * about the change. One derivation, three callers — the run, `--relevance`, `--list
+   * --json` — so none of them can answer differently from the others.
+   */
+  relevance(
+    options: ICheckRunnerOptions,
+    env: ICheckRunnerEnv,
+  ): { readonly fullRunReason?: string; of(check: ICheck): { readonly run: boolean; readonly reason: string } } {
     const full = Boolean(options.all) || Boolean(env.all);
     const base = options.base ?? env.base;
     const changed = full ? undefined : this.adapters.vcs.changedFiles(base);
-    // The SAME derivation the run loop uses. Two copies of it would let a CI job skip
-    // an expensive setup for a check the run would then have insisted on running.
-    if (this.reasonToRunEverything(options, env, changed, base) !== undefined) return 'run';
-    return check.when(changed ?? []) ? 'run' : 'skip';
+    const fullRunReason = this.reasonToRunEverything(options, env, changed, base);
+    const files = changed ?? [];
+    return {
+      fullRunReason,
+      of: (check) => {
+        if (fullRunReason !== undefined) return { run: true, reason: `full run — ${fullRunReason}` };
+        if (check.when(files)) {
+          // Relevant to an EMPTY change means relevant to every change: say that, rather
+          // than claim the change touched it.
+          return files.length === 0
+            ? { run: true, reason: 'it runs on every change (relevant with no file changed)' }
+            : { run: true, reason: `the change touches it (${files.length} changed file(s))` };
+        }
+        return { run: false, reason: `none of ${files.length} changed file(s) is its subject` };
+      },
+    };
   }
 
   /** A check's own error is a failure, not a crash of the run — it becomes a

@@ -32,6 +32,8 @@ export interface IParsedArgs {
   /** Which built-in renders the run: `tty`, `json` or `github`. Absent lets the CI
    * environment decide. */
   reporter?: string;
+  /** Also write the run document to this file, while the selected reporter still prints. */
+  jsonOut?: string;
   /** Print a line per skipped check, rather than only naming them in the summary. */
   showSkipped: boolean;
   /** `new <id> --family <dir>`: the folder under `checks/` the new check goes in. */
@@ -66,6 +68,7 @@ const VALUE_FLAGS: Readonly<Record<string, keyof IParsedArgs>> = {
   '--template': 'template',
   '--family': 'family',
   '--reporter': 'reporter',
+  '--json-out': 'jsonOut',
 };
 
 const SWITCHES: Readonly<Record<string, keyof IParsedArgs>> = {
@@ -104,6 +107,7 @@ export const FLAG_OWNERS: Readonly<Record<string, readonly string[]>> = {
     '--tighten',
     '--reporter',
     '--json',
+    '--json-out',
     '--show-skipped',
   ],
   doctor: ['--reporter', '--json'],
