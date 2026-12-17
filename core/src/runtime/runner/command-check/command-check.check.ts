@@ -315,24 +315,45 @@ export class CommandCheck implements ICheck {
     // match the words between the escapes.
     const output = stripAnsi(`${result.stdout}${result.stderr}`).trim();
     const findings = output === '' ? [] : [{ severity: 'info' as const, message: output, ruleId: attributionOf(this) }];
+    const usage =
+      result.usage === undefined && result.signal === undefined
+        ? {}
+        : {
+            usage: {
+              peakRssMb: result.usage?.peakRssMb ?? null,
+              cpuMs: result.usage?.cpuMs ?? null,
+              signal: result.signal ?? null,
+            },
+          };
 
     if (result.status === 0) {
       // A zero exit says the command did not fail. Whether it DID anything is a
       // separate question, and one the command cannot be trusted to answer alone.
       const doubts = this.doubtsAbout(output);
-      if (doubts.length === 0) return { ok: true, findings };
-      return { ok: false, findings: [...findings, ...doubts] };
+      if (doubts.length === 0) return { ok: true, findings, ...usage };
+      return { ok: false, findings: [...findings, ...doubts], ...usage };
     }
+    // A KILL is named: SIGKILL is what the kernel's out-of-memory killer sends, and a red that
+    // says only "by signal" sends the reader to the check's code instead of to the machine.
+    const ended =
+      result.status !== null
+        ? `exited ${result.status}`
+        : result.signal === 'SIGKILL'
+          ? 'was killed by SIGKILL — on Linux most often the out-of-memory killer; compare its peak memory with the machine'
+          : result.signal
+            ? `was ended by ${result.signal}`
+            : 'exited by signal';
     return {
       ok: false,
       findings: [
         ...findings,
         {
           severity: this.advisory ? ('warning' as const) : ('error' as const),
-          message: `${this.id} exited ${result.status ?? 'by signal'} — ${cmd}`,
+          message: `${this.id} ${ended} — ${cmd}`,
           ruleId: attributionOf(this),
         },
       ],
+      ...usage,
     };
   }
 

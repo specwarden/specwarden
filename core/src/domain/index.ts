@@ -92,6 +92,7 @@ export type {
   IFileWriter,
   IProcessOptions,
   IProcessResult,
+  IProcessUsage,
   IProcessRunner,
   IRatchetStore,
   IReporter,

@@ -357,7 +357,21 @@ describe('3. reporters', () => {
       os: process.platform,
       engine: expect.stringMatching(/^\d+\.\d+\.\d+/),
     });
-    const keys = ['advisory', 'durationMs', 'findings', 'id', 'importance', 'ok', 'requires', 'skipped', 'tier'];
+    const keys = [
+      'advisory',
+      'cpuMs',
+      'durationMs',
+      'findings',
+      'id',
+      'importance',
+      'ok',
+      'peakRssMb',
+      'requires',
+      'signal',
+      'skipped',
+      'startMs',
+      'tier',
+    ];
     for (const row of doc.results) expect(Object.keys(row).sort()).toEqual(keys);
     expect(ids(doc)).toEqual(ROSTER);
     const todo = doc.results.find((x) => x.id === 'no-todo')?.findings.find((f) => f.severity === 'error');

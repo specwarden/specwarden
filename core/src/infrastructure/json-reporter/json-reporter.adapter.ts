@@ -32,7 +32,12 @@ export class JsonReporter implements IReporter {
       ...(r.inputsHash === undefined ? {} : { inputsHash: r.inputsHash }),
       skipped: r.skipped ?? null,
       ok: r.verdict.ok,
+      ...(r.startMs === undefined ? {} : { startMs: r.startMs }),
       durationMs: r.durationMs,
+      // What it used — present for every executed check, null when it was not measured.
+      ...(r.startMs === undefined
+        ? {}
+        : { peakRssMb: r.peakRssMb ?? null, cpuMs: r.cpuMs ?? null, signal: r.signal ?? null }),
       findings: r.verdict.findings,
     }));
     // The reason a run was not filtered travels WITH it: a dashboard reading this could

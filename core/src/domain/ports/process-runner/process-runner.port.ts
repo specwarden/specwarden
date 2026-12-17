@@ -14,9 +14,28 @@ export interface IProcessOptions {
   readonly timeoutSec?: number;
 }
 
+/**
+ * What a child's whole process tree used while it ran. `null` where the platform cannot be
+ * asked (no `/proc`): zero would be a claim, and a layout planned on it would be wrong.
+ */
+export interface IProcessUsage {
+  /** The largest resident memory the tree held at one moment, in MiB. */
+  readonly peakRssMb: number | null;
+  /** CPU time the tree spent, user + system, in ms. */
+  readonly cpuMs: number | null;
+}
+
 export interface IProcessResult {
   /** Exit code, or `null` if the process was killed by a signal. */
   readonly status: number | null;
+  /**
+   * The signal that ended the process, when one did (`SIGKILL`, `SIGTERM`). Kept because an
+   * out-of-memory kill is the one exit whose meaning is NOT in the status: without it, a check
+   * the kernel killed for memory reads as an ordinary red.
+   */
+  readonly signal?: string | null;
+  /** What the process tree used, when the adapter measured it. */
+  readonly usage?: IProcessUsage;
   readonly stdout: string;
   readonly stderr: string;
   /**

@@ -560,13 +560,17 @@ describe('8. the edges of the CLI', () => {
     expect(Object.keys(parsed).sort()).toEqual(['env', 'fullRunReason', 'results', 'totalMs', 'version']);
     expect(Object.keys(parsed.results[0]).sort()).toEqual([
       'advisory',
+      'cpuMs',
       'durationMs',
       'findings',
       'id',
       'importance',
       'ok',
+      'peakRssMb',
       'requires',
+      'signal',
       'skipped',
+      'startMs',
       'tier',
     ]);
     expect(parsed.results[0].findings).toEqual([

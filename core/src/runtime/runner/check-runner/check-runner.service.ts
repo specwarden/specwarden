@@ -133,12 +133,22 @@ function attributed(verdict: IVerdict, check: ICheck): IVerdict {
 const couldNotLook = (verdict: IVerdict): boolean =>
   verdict.ok && typeof verdict.skipped === 'string' && verdict.skipped.trim() !== '';
 
-/** A check's result — skipped as `cannot-tell` when its verdict says it could not look, so
- * no reporter counts it as a pass. */
-function resultOf(check: ICheck, verdict: IVerdict, durationMs: number): ICheckResult {
+/**
+ * A check's result — skipped as `cannot-tell` when its verdict says it could not look, so no
+ * reporter counts it as a pass — carrying when it started and what its subprocess used.
+ * A check that ran no measured subprocess reports `null` for both measurements: it was not
+ * measured, which is not the same as using nothing.
+ */
+function resultOf(check: ICheck, verdict: IVerdict, durationMs: number, startMs: number): ICheckResult {
+  const used = {
+    startMs,
+    peakRssMb: verdict.usage?.peakRssMb ?? null,
+    cpuMs: verdict.usage?.cpuMs ?? null,
+    signal: verdict.usage?.signal ?? null,
+  };
   return couldNotLook(verdict)
-    ? { meta: check, verdict, durationMs, skipped: 'cannot-tell' }
-    : { meta: check, verdict, durationMs };
+    ? { meta: check, verdict, durationMs, skipped: 'cannot-tell', ...used }
+    : { meta: check, verdict, durationMs, ...used };
 }
 
 /** How a run ended: the exit code plus the results, so a caller (and a test) can
@@ -225,6 +235,9 @@ export function selectChecks(
  * is indistinguishable from a tier nobody ever filtered.
  */
 export class CheckRunner {
+  /** When the current run started, so each result's `startMs` is measured from it. */
+  private runStart = 0;
+
   constructor(
     private readonly roster: CheckRoster,
     private readonly adapters: IEngineAdapters,
@@ -250,6 +263,7 @@ export class CheckRunner {
 
     const results: ICheckResult[] = [];
     const runStart = this.adapters.clock.monotonicMs();
+    this.runStart = runStart;
     const has = this.answerer(options.environment);
     const summary = { fullRunReason, env: options.runEnv };
 
@@ -335,7 +349,7 @@ export class CheckRunner {
       }
       if (options.tighten) this.tighten(check, verdict);
       const durationMs = this.adapters.clock.monotonicMs() - started;
-      const result = this.withInputs(resultOf(check, verdict, durationMs));
+      const result = this.withInputs(resultOf(check, verdict, durationMs, started - runStart));
       results.push(result);
       this.reporter.checkFinished(result);
     }
@@ -833,6 +847,8 @@ export class CheckRunner {
     const context = buildContext(check, this.adapters, changed ?? [], options.shard, stored, () => this.roster.all());
     const startedAt = this.adapters.clock.monotonicMs();
     const verdict = await this.execute(check, context);
-    return this.withInputs(resultOf(check, verdict, this.adapters.clock.monotonicMs() - startedAt));
+    return this.withInputs(
+      resultOf(check, verdict, this.adapters.clock.monotonicMs() - startedAt, startedAt - this.runStart),
+    );
   }
 }

@@ -179,3 +179,25 @@ describe('CheckRunner inputs', () => {
     );
   });
 });
+
+describe('CheckRunner usage', () => {
+  it('puts when each executed check started and what its subprocess used on its result; null when unmeasured', async () => {
+    const roster = rosterOf([
+      check({
+        id: 'cmd',
+        verdict: { ok: false, findings: [], usage: { peakRssMb: 512.5, cpuMs: 1200, signal: 'SIGKILL' } },
+      }),
+      check({ id: 'engine' }),
+      check({ id: 'skipped', when: () => false }),
+    ]);
+    const outcome = await new CheckRunner(roster, adapters(['x.ts']), collecting().reporter).run(
+      { tier: 'fast' },
+      { ci: false },
+    );
+    const [cmd, engine, skipped] = outcome.results;
+    expect(cmd).toMatchObject({ peakRssMb: 512.5, cpuMs: 1200, signal: 'SIGKILL', startMs: expect.any(Number) });
+    expect(engine).toMatchObject({ peakRssMb: null, cpuMs: null, signal: null, startMs: expect.any(Number) });
+    expect(skipped.startMs).toBeUndefined();
+    expect(engine.startMs as number).toBeGreaterThanOrEqual(cmd.startMs as number);
+  });
+});

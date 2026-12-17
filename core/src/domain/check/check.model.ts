@@ -252,4 +252,16 @@ export interface ICheckResult {
   readonly skipped?: 'not-relevant' | 'by-request' | 'cannot-tell' | TIncapable;
   /** The content hash of the check's declared `inputs`, when it declares any. */
   readonly inputsHash?: string;
+  /**
+   * When the check started, in ms from the start of the run — with `durationMs`, what lets a
+   * reader see which checks overlapped. Absent on a check that never started.
+   */
+  readonly startMs?: number;
+  /** The largest resident memory its process tree held at once, in MiB; `null` when the
+   * check ran no measured subprocess or the platform has no `/proc`. */
+  readonly peakRssMb?: number | null;
+  /** CPU time its process tree spent, in ms; `null` as for `peakRssMb`. */
+  readonly cpuMs?: number | null;
+  /** The signal that ended its subprocess, when one did — an out-of-memory kill is SIGKILL. */
+  readonly signal?: string | null;
 }
