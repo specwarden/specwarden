@@ -1,5 +1,21 @@
 # @specwarden/template-agentic
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [f1ae8ae]
+- Updated dependencies [c12c0e9]
+- Updated dependencies [96c1dcc]
+- Updated dependencies [b2f9f37]
+- Updated dependencies [729719a]
+- Updated dependencies [13d1083]
+  - specwarden@0.3.0
+  - @specwarden/agents@0.2.1
+  - @specwarden/docs@0.2.1
+  - @specwarden/plans@0.2.1
+  - @specwarden/scaffold-parts@0.2.1
+
 ## 0.2.0
 
 ### Minor Changes

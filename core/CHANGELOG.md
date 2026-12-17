@@ -1,5 +1,117 @@
 # specwarden
 
+## 0.3.0
+
+### Minor Changes
+
+- f1ae8ae: `check` can admit checks by what they are expected to hold instead of by count:
+  `--memory-budget-mb N`, `--cpu-budget N` and `--estimates <path>`, where the file is
+  `{ "<id>": { "memoryMb": n, "cores": n } }`.
+
+  - A check starts only while the running checks' estimates plus its own fit every budget
+    given.
+  - A check the file does not name, or whose estimate alone exceeds a budget, runs with
+    nothing beside it. An unmeasured check is never packed on a guess, and an empty machine
+    admits anything, so the run cannot deadlock.
+  - A later check that fits does not wait behind an earlier one that does not.
+  - Given without `--jobs`, the budget is the only bound; given with it, both hold. A writing
+    run (`--fix`, `--tighten`) still runs one check at a time.
+  - A budget without estimates, or estimates without a budget, is refused with exit 2.
+  - No flags: the count bound is unchanged.
+
+- c12c0e9: A check can now say how much it matters and which files are its whole subject.
+
+  - **`importance: 'critical' | 'standard' | 'advisory'`** (default `standard`). `advisory`
+    is derived from it, so a check declaring `importance: 'advisory'` no longer has to also
+    say `advisory: true`. A check that declares both, and they disagree, is refused when it
+    registers, because two fields deciding whether a red blocks can say opposite things.
+    `importanceOf(meta)` reads either form. Each JSON result gains `importance`.
+  - **`inputs: ['coverage/**']`**: globs over the tracked tree. An executed check that
+    declares them reports `inputsHash`, a hash of those files' paths and contents. A
+    consumer can reuse the verdict on any tree whose hash matches. A glob that matches no
+    tracked file **fails the check**: an empty set hashes the same on every tree, so one
+    verdict would be reused for all of them.
+
+- 96c1dcc: Two ways a program can read a run without taking the terminal away from a person:
+
+  - **`check --json-out <path>`** writes the JSON run document to a file, and the selected
+    reporter still prints. A CI job gets the log and the record from one run.
+  - **`check --list --json`** now says, for each check, everything a consumer needs to lay
+    checks out without running any: `importance`, `requires`, `inputs` with their
+    `inputsHash`, `shardable`, and `relevance: { run, reason }` for this change. The reason
+    uses the same rule as the run itself: a full run, the change touching the check, a check
+    that runs on every change, or no changed file being its subject. A full run states its
+    `fullRunReason` once, at the top of the document. A check whose `inputs` match nothing
+    lists `inputsHash: null` and `inputsError`, and the listing still succeeds.
+
+- b2f9f37: Every JSON document the command line prints now carries `version: 2`.
+
+  `skipped` may be `incapable:<terms>`: the machine lacks what the check requires. A script
+  written for version 1 read every non-null `skipped` as "not relevant" or "by request", and
+  would have counted a check this machine could not run as one the change did not touch.
+  Read `skipped` by its value rather than by its presence.
+
+  Run rows also gain keys, which alone would not have moved the version:
+
+  - `env`
+  - `requires`
+  - `importance`
+  - `inputsHash`
+  - `startMs`
+  - `peakRssMb`
+  - `cpuMs`
+  - `signal`
+
+- 729719a: **Breaking: `needs` is refused at load.** A check declaring `needs: [...]` now fails to load
+  with a message naming its replacement. `needs` was carried and never read, so a check that
+  needed a database which was not running skipped itself and passed. Every check that
+  declared it has to be looked at once, and the refusal makes sure that happens.
+
+  Its replacement is executed. A check declares `requires: ['postgres']`, using terms from a
+  vocabulary the config declares, and the config's new `environment` answers for each term:
+
+  ```js
+  export default defineConfig({
+    environment: {
+      vocabulary: ['postgres', 'redis', 'browser'],
+      name: process.env.CI ? 'ci' : 'laptop',
+      reference: Boolean(process.env.CI),
+      has: (term) => probe(term), // may be async; asked at most once per term per run
+      fingerprint: () => ({ image: process.env.ImageOS ?? null }),
+    },
+  });
+  ```
+
+  - The environment is asked about a term only when a selected, relevant, non-skipped check
+    needs it, and only once per run.
+  - If a term is missing outside the reference environment, the check is skipped as
+    `incapable:<term>`. The terminal reporter always prints such a skip, even without
+    `--show-skipped`.
+  - If a term is missing in the reference environment, the check **fails** and the message
+    names the term. A CI job that lacks what its checks need has a broken workflow; it is not
+    a reason to skip the check.
+  - A term outside the vocabulary is refused when the check registers, the same way an
+    unknown tier is. So is a `requires` when no `environment` is configured.
+  - The JSON run document gains `env`: the environment's name, whether it is the reference,
+    `os`, `arch`, `node`, the engine version, and the environment's fingerprint. Each result
+    gains `requires`.
+
+- 13d1083: Every check that runs now reports what it used, so a consumer can pack checks onto machines
+  by measurement instead of guessing.
+
+  - Each JSON result of an executed check carries `startMs` (from the run's start),
+    `peakRssMb`, `cpuMs` and `signal`.
+  - The command check's process tree is sampled through `/proc` every 250 ms. Memory is
+    summed over the live descendants at each sample, and `peakRssMb` is the largest such sum.
+    The tree is measured rather than each process's own high-water mark, because a test
+    runner that recycles workers would otherwise count memory that never coexisted.
+  - CPU is the tree's user plus system time, including the time of children it has reaped.
+  - Where there is no `/proc` (Windows, macOS), or for a check that ran no subprocess, both
+    measurements are `null` rather than `0`.
+  - A command killed by a signal now says which one. A `SIGKILL` is named as the likely
+    out-of-memory kill instead of "exited by signal".
+  - `IProcessResult` gains `signal` and `usage`.
+
 ## 0.2.1
 
 ### Patch Changes
