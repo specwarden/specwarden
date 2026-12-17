@@ -82,6 +82,7 @@ export const USAGE =
   '    check  [<id>...] [--tier <name>] [--id <id>] [--base <ref>] [--shard i/N] [--jobs N]\n' +
   '           [--all] [--if-relevant] [--relevance] [--list] [--fix] [--tighten]\n' +
   '           [--reporter tty|json|github] [--json] [--json-out <path>] [--show-skipped]\n' +
+  '           [--memory-budget-mb N] [--cpu-budget N] [--estimates <path>]\n' +
   '    new    <check-id> [--family <folder>]   scaffold a check and its test\n' +
   '    doctor [--json]                  the roster, capabilities, ownership, rule coverage\n\n' +
   '  occasionally\n' +

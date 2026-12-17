@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { importanceOf, type ICheck, type IReporter } from '../../../domain';
@@ -13,7 +13,7 @@ import {
   SystemClock,
   TtyReporter,
 } from '../../../infrastructure';
-import { CheckRunner, RunnerUsageError } from '../../runner';
+import { CheckRunner, RunnerUsageError, estimatesProblem, type IAdmissionBudget } from '../../runner';
 import { selectChecks } from '../../runner/check-runner/check-runner.service';
 import { inputsHashOf } from '../../runner/inputs-hash/inputs-hash.util';
 import { didYouMean } from '../../_shared/did-you-mean/did-you-mean.util';
@@ -55,6 +55,43 @@ function shardProblem(shard: string | undefined): string | undefined {
 function jobsProblem(jobs: string | undefined): string | undefined {
   if (jobs === undefined || /^[1-9]\d*$/.test(jobs)) return undefined;
   return `--jobs must be a positive whole number of checks to run at once; got "${jobs}"`;
+}
+
+/**
+ * The admission the line asked for, or why it cannot be used. A budget and the estimates come
+ * together: a budget with nothing to measure checks against would run every check alone, and
+ * estimates with no budget would change nothing — both are a line that does not do what it
+ * says, so both are refused rather than run.
+ */
+export function admissionFrom(
+  args: Pick<IParsedArgs, 'memoryBudgetMb' | 'cpuBudget' | 'estimates'>,
+  read: (path: string) => string,
+): { admission?: IAdmissionBudget; problem?: string } {
+  const budgets = { '--memory-budget-mb': args.memoryBudgetMb, '--cpu-budget': args.cpuBudget };
+  for (const [flag, value] of Object.entries(budgets))
+    if (value !== undefined && !(/^\d+(\.\d+)?$/.test(value) && Number(value) > 0))
+      return { problem: `${flag} must be a positive number; got "${value}"` };
+  const budgeted = args.memoryBudgetMb !== undefined || args.cpuBudget !== undefined;
+  if (!budgeted && args.estimates === undefined) return {};
+  if (!budgeted)
+    return { problem: '--estimates admits nothing without a budget — add --memory-budget-mb, --cpu-budget, or both' };
+  if (args.estimates === undefined)
+    return { problem: 'a budget admits by estimates — add --estimates <path> naming { "<id>": { memoryMb, cores } }' };
+  let document: unknown;
+  try {
+    document = JSON.parse(read(args.estimates));
+  } catch (error) {
+    return { problem: `--estimates "${args.estimates}" could not be read as JSON: ${(error as Error).message}` };
+  }
+  const problem = estimatesProblem(document);
+  if (problem !== undefined) return { problem: `--estimates "${args.estimates}": ${problem}` };
+  return {
+    admission: {
+      ...(args.memoryBudgetMb === undefined ? {} : { memoryMb: Number(args.memoryBudgetMb) }),
+      ...(args.cpuBudget === undefined ? {} : { cores: Number(args.cpuBudget) }),
+      estimates: document as IAdmissionBudget['estimates'],
+    },
+  };
 }
 
 /**
@@ -255,6 +292,12 @@ export async function check(
     io.err(refusal(jobsError));
     return 2;
   }
+  // Resolved against the directory the command was typed in, as any path on a command line is.
+  const admitted = admissionFrom(args, (path) => readFileSync(resolve(process.cwd(), path), 'utf8'));
+  if (admitted.problem !== undefined) {
+    io.err(refusal(admitted.problem));
+    return 2;
+  }
   if (args.reporter !== undefined && !REPORTERS.includes(args.reporter)) {
     io.err(refusal(`unknown reporter "${args.reporter}" — expected one of: ${REPORTERS.join(', ')}`));
     return 2;
@@ -291,6 +334,7 @@ export async function check(
     ifRelevant: args.ifRelevant,
     // The flag wins over the config, and both are ignored by a writing run.
     jobs: args.jobs !== undefined ? Number(args.jobs) : config.jobs,
+    admission: admitted.admission,
     sharedBuildInputs: config.sharedBuildInputs,
     fullRunTriggers: config.fullRunTriggers,
     denyCapabilities: config.denyCapabilities,

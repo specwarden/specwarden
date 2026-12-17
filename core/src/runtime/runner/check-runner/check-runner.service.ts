@@ -16,6 +16,7 @@ import { CheckRoster } from '../../container/check-roster/check-roster.service';
 import { didYouMean } from '../../_shared/did-you-mean/did-you-mean.util';
 import { attributionOf } from '../../../primitives/_shared';
 import { inputsHashOf } from '../inputs-hash/inputs-hash.util';
+import { Admission, type IAdmissionBudget } from '../admission/admission.util';
 
 /** What the caller asked for on the command line. */
 export interface ICheckRunnerOptions {
@@ -84,6 +85,14 @@ export interface ICheckRunnerOptions {
    * and the engine's own version are known; passed through to the reporter untouched.
    */
   readonly runEnv?: Readonly<Record<string, unknown>>;
+  /**
+   * Admit checks by what they are expected to hold rather than by count: a check starts only
+   * while the running checks' estimates plus its own fit the memory and CPU budgets. See
+   * `Admission` for the rule and why an unestimated check runs alone. Given without `jobs`,
+   * the budget is the only bound; given with it, both hold. Ignored, like `jobs`, by a
+   * writing run.
+   */
+  readonly admission?: IAdmissionBudget;
 }
 
 /** The ambient environment, read as data rather than off `process.env` directly,
@@ -268,7 +277,10 @@ export class CheckRunner {
     const summary = { fullRunReason, env: options.runEnv };
 
     // A run that writes runs alone; see `jobs` on the options.
-    const lanes = options.fix || options.tighten ? 1 : Math.max(1, Math.trunc(options.jobs ?? 1));
+    // A budget with no count bound admits as many as fit, so it needs a lane per candidate.
+    const writes = options.fix || options.tighten;
+    const count = options.jobs ?? (options.admission ? candidates.length : 1);
+    const lanes = writes ? 1 : Math.max(1, Math.trunc(count));
 
     if (lanes > 1) {
       const outcome = await this.runConcurrently(candidates, lanes, {
@@ -642,13 +654,30 @@ export class CheckRunner {
     };
 
     let next = 0;
-    let live = 0;
-    let exclusiveHeld = false;
-    /** Yield until the predicate holds AND has claimed its slot. A lane parks here
-     * rather than spinning; the predicate is what makes the claim, so testing and
-     * claiming cannot be split by a scheduler tick. */
-    const until = async (ready: () => boolean): Promise<void> => {
-      while (!ready()) await new Promise((r) => setTimeout(r, 0));
+    const admission = new Admission(ctx.options.admission);
+    /**
+     * Lanes waiting for room, oldest first. Each entry claims and resumes its lane when its
+     * check now fits. Re-tried on every release rather than polled: a budget gives every
+     * candidate a lane, and a hundred lanes polling every tick is the engine competing with
+     * the checks it is measuring.
+     */
+    const waiting: (() => boolean)[] = [];
+    const until = (claim: () => boolean): Promise<void> =>
+      claim()
+        ? Promise.resolve()
+        : new Promise((resume) =>
+            waiting.push(() => {
+              if (!claim()) return false;
+              resume();
+              return true;
+            }),
+          );
+    // Oldest first, and a later check that fits passes an earlier one that does not: the
+    // candidate set is finite, so the earlier one is delayed, never starved.
+    const wake = (): void => {
+      for (let i = 0; i < waiting.length;)
+        if (waiting[i]()) waiting.splice(i, 1);
+        else i++;
     };
 
     const lane = async (): Promise<void> => {
@@ -664,24 +693,15 @@ export class CheckRunner {
           continue;
         }
 
-        // Isolation, declared by the check: an exclusive one waits for the machine to
-        // empty, and everything else waits for it. See `exclusive` on ICheck for what
-        // this costs and why assuming isolation instead is worse.
+        // Isolation, declared by the check, and room, estimated for it: an exclusive one
+        // waits for the machine to empty and everything else waits for it; under a budget
+        // a check waits until its estimate fits. See `exclusive` on ICheck and `Admission`.
         //
         // The test and the claim happen in ONE synchronous step. Awaiting a predicate
         // and then claiming is a race: two lanes both observe the machine free in the
         // same tick, and both proceed — which is how an exclusive check ends up with
         // company.
-        await until(() => {
-          if (check.exclusive) {
-            if (live > 0 || exclusiveHeld) return false;
-            exclusiveHeld = true;
-          } else {
-            if (exclusiveHeld) return false;
-          }
-          live++;
-          return true;
-        });
+        await until(() => admission.tryClaim(check));
 
         // Announced at the moment work begins, so a long check is visible while it
         // runs rather than only once the prefix ahead of it has drained.
@@ -692,8 +712,8 @@ export class CheckRunner {
         try {
           slots[index] = await this.runOne(check, ctx.options, ctx.changed);
         } finally {
-          live--;
-          if (check.exclusive) exclusiveHeld = false;
+          admission.release(check);
+          wake();
         }
         flushReady();
       }
