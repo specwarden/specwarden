@@ -321,6 +321,8 @@ estimates.json`, where the file maps each id to `{ "memoryMb": n, "cores": n }`.
     unmeasured suite packed on a guess turns a missing number into an out-of-memory kill.
   - A later check that fits does not wait behind an earlier one that does not.
   - Without `--jobs` the budget is the only bound.
+  - A budget and the estimates travel together: either one alone is refused before any
+    check runs. A caller with nothing measured yet passes neither and runs `--jobs 1`.
   - The engine knows no machine sizes and no prices. The consumer derives the estimates
     from earlier runs' `peakRssMb` and `cpuMs`, and decides the budgets.
 - **`--shard i/N` is not a split of the roster.** It is forwarded to a check that shards
