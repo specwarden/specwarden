@@ -1,7 +1,7 @@
 {
   "name": "specwarden",
   "description": "specwarden — A repository declares its rules; specwarden proves which hold.",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "author": {
     "name": "specwarden"
   },
