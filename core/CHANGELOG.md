@@ -1,5 +1,18 @@
 # specwarden
 
+## 0.3.1
+
+### Patch Changes
+
+- The shipped skill now says that a budget and the estimates travel together. Pass
+  `--memory-budget-mb` or `--cpu-budget` without `--estimates`, or estimates without a budget,
+  and the run is refused before any check starts. 0.3.0 already behaved this way; only the
+  reference failed to say so. A caller that has nothing measured yet passes neither and runs
+  with `--jobs 1`.
+
+  Found by rehearsing a consumer's CI chain. Its fallback path and its coverage join passed a
+  budget with no estimates, so they would have failed on every run.
+
 ## 0.3.0
 
 ### Minor Changes

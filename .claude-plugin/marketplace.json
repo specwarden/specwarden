@@ -6,7 +6,7 @@
   },
   "metadata": {
     "description": "Agent skills for specwarden — one plugin per package.",
-    "version": "0.3.0"
+    "version": "0.3.1"
   },
   "plugins": [
     {
